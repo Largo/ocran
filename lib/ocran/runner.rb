@@ -273,12 +273,12 @@ module Ocran
         end
       elsif @option.macosx_bundle
         direction.build_macosx_bundle(@option.macosx_bundle)
+      elsif @option.static_runtime?
+        direction.build_static_runtime_exe
       elsif @option.output_dir
         direction.build_output_dir(@option.output_dir)
       elsif @option.output_zip
         direction.build_zip(@option.output_zip)
-      elsif @option.static_runtime?
-        direction.build_static_runtime_exe
       elsif @option.cosmo_zip?
         direction.build_cosmo_zip_exe
       else

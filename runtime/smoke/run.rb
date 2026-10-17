@@ -4,7 +4,7 @@
 #
 # Exits non-zero when an executable cannot be built or does not behave.
 # HTTPS is checked only when OCRAN_SMOKE_NETWORK=1, a gem with a C
-# extension (nokogiri, installed for the build host's Ruby) only when
+# extension (nokogiri and sqlite3, installed for the build host's Ruby) only when
 # OCRAN_SMOKE_GEMS=1. OCRAN_SMOKE_PREBUILT=1 runs the executables already in
 # OUT_DIR (packaged on another host) instead of building them.
 #
@@ -95,7 +95,8 @@ if ENV["OCRAN_SMOKE_GEMS"] == "1"
     stdout, stderr, status = run.(exe)
     failures << "smoke-gems exited #{status.exitstatus}: #{stderr}" unless status.success?
     check.("smoke-gems", stdout.force_encoding(Encoding::UTF_8), {
-           "html" => "h\u00e9llo", "xpath" => "1,2", "xslt" => "sum=3", "from_disk" => "0" })
+           "html" => "h\u00e9llo", "xpath" => "1,2", "xslt" => "sum=3", "sqlite" => "static sqlite",
+           "from_disk" => "0" })
   end
 end
 

@@ -64,8 +64,8 @@ jobs:
             echo "the runtime is not fully static" >&2; exit 1
           fi
 
-      - name: Install nokogiri for the build host
-        run: gem install nokogiri --no-document
+      - name: Install nokogiri and sqlite3 for the build host
+        run: gem install nokogiri sqlite3 --no-document
 
       - name: Smoke tests
         env:

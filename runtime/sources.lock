@@ -2,7 +2,9 @@
 # name  version  sha256  url
 # Upstream publishes a checksum for ruby (cache.ruby-lang.org/pub/ruby/index.txt),
 # openssl (<tarball>.sha256), libxml2 and libxslt (<tarball>.sha256sum on
-# download.gnome.org); the others were pinned on first download.
+# download.gnome.org), sqlite (SHA3-256 on sqlite.org/download.html, checked
+# by the sqlite3 gem's dependencies.yml for the same tarball); the others
+# were pinned on first download.
 ruby     4.0.7   911ace20f90d068ca0e4dda6d0e4f0f81e52e52f2dd4f4004c721e253412e82d  https://cache.ruby-lang.org/pub/ruby/4.0/ruby-4.0.7.tar.gz
 openssl  3.5.9   603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
 libffi   3.5.2   f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc  https://github.com/libffi/libffi/releases/download/v3.5.2/libffi-3.5.2.tar.gz
@@ -12,3 +14,4 @@ libiconv 1.19    88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa
 libxml2  2.15.4  98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821  https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
 libxslt  1.1.45  9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e  https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz
 freetds  1.5.19  ff70d0c8ae8dd23e7b1314274d6e9d30b479998415760b3fa656754b737c2bd6  https://www.freetds.org/files/stable/freetds-1.5.19.tar.gz
+sqlite   3.53.2  588ad51949419a56ebe81fe56193d510c559eb94c9a57748387860b5d3069316  https://sqlite.org/2026/sqlite-autoconf-3530200.tar.gz

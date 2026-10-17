@@ -172,7 +172,8 @@ Experimental options:
                    runtime's SDK as DLLs shipped next to the executable
                    instead of into it (e.g. iconv,sybdb - the LGPL ones;
                    see runtime/LICENSES.md). Their DLL dependencies come
-                   along.
+                   along. --output-dir / --output-zip put the executable
+                   and these DLLs into a directory / zip archive.
 --cosmo-ruby <ruby.com>  Package the given cosmopolitan-built Ruby (an APE,
                    e.g. ruby.com) as the interpreter instead of the host
                    Ruby: the result is a single <scriptname>.com that runs
@@ -612,12 +613,12 @@ EOF
       raise "--runtime-dll needs --static-runtime" if runtime_dlls.any? && !static_runtime
     end
 
-    # --static-runtime produces one executable from a prebuilt runtime, so neither
-    # the other output formats nor what only the C stub implements apply.
+    # --static-runtime produces one executable from a prebuilt runtime (put in
+    # a directory or zip with its --runtime-dll DLLs by --output-dir and
+    # --output-zip), so neither the other output formats nor what only the
+    # C stub implements apply.
     def reject_with_static_runtime
       conflicts = {
-        "--output-dir" => output_dir,
-        "--output-zip" => output_zip,
         "--innosetup" => inno_setup_script,
         "--macosx-bundle" => @options[:macosx_bundle?],
         "--cosmo/--cosmo-ruby" => cosmo?,

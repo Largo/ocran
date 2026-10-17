@@ -50,8 +50,8 @@ jobs:
       - name: Build the runtime
         run: runtime/build-runtime.sh "$RUNNER_TEMP/rt" 2>&1 | tee "$RUNNER_TEMP/build.log"; exit ${PIPESTATUS[0]}
 
-      - name: Install nokogiri for the build host
-        run: gem install nokogiri --no-document
+      - name: Install nokogiri and sqlite3 for the build host
+        run: gem install nokogiri sqlite3 --no-document
 
       # Packaged here, run on Windows below.
       - name: Package the smoke tests on Linux
@@ -147,8 +147,8 @@ jobs:
           OCRAN_SMOKE_GEMS: '1'
         run: ruby runtime/smoke/run.rb "$env:RUNTIME_DIR" "$env:RUNNER_TEMP\smoke-linux"
 
-      - name: Install nokogiri for the build host
-        run: gem install nokogiri --no-document
+      - name: Install nokogiri and sqlite3 for the build host
+        run: gem install nokogiri sqlite3 --no-document
 
       # Packaging on Windows, gem extensions built with MSYS2's gcc.
       - name: Package and run the smoke tests on Windows

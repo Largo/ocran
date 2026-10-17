@@ -163,6 +163,31 @@ build_freetds() {
     -lsecur32 -lcrypt32 -lws2_32 -lgdi32 -luser32 -ladvapi32
 }
 
+# SQLite (public domain), from its amalgamation: the sqlite3 gem links it
+# (--enable-system-libraries) instead of building its own. Compiled with
+# the options the gem's own build uses, plus column metadata. Built static
+# and as a DLL, like the LGPL libraries, so that `ocran --runtime-dll
+# sqlite3` can ship it next to the executable, where it can be replaced.
+SQLITE_CFLAGS="-DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_MATH_FUNCTIONS \
+  -DSQLITE_ENABLE_PERCENTILE -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBPAGE_VTAB \
+  -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 -DSQLITE_USE_URI=1"
+
+build_sqlite() {
+  fetch sqlite
+  cd "$WORK/sqlite"
+  version=$(lock sqlite 2)
+  $HOST-gcc $CFLAGS_COMMON $SQLITE_CFLAGS -c sqlite3.c -o sqlite3.o
+  mkdir -p "$DEPS/lib/pkgconfig" "$DEPS/include" "$DEPS/bin"
+  rm -f "$DEPS/lib/libsqlite3.a" && $HOST-ar rcs "$DEPS/lib/libsqlite3.a" sqlite3.o
+  cp sqlite3.h sqlite3ext.h "$DEPS/include/"
+  # Named as MSYS2 names it. No symbol is marked dllexport, so the linker
+  # exports every external one: exactly SQLite's API.
+  $HOST-gcc -shared -o "$DEPS/bin/libsqlite3-0.dll" sqlite3.o \
+    -Wl,--out-implib,"$DEPS/lib/libsqlite3.dll.a" $LDFLAGS_COMMON -static-libgcc
+  printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: SQLite\nDescription: SQL database engine\nVersion: %s\nLibs: -L${libdir} -lsqlite3\nCflags: -I${includedir}\n' \
+    "$DEPS" "$version" > "$DEPS/lib/pkgconfig/sqlite3.pc"
+}
+
 build_ruby() {
   fetch ruby
   for p in "$HERE"/patches/ruby-*.patch; do
@@ -269,6 +294,8 @@ build_licenses() {
   copy libxml2 "$WORK/libxml2/Copyright"
   copy libxslt "$WORK/libxslt/Copyright"
   copy freetds "$WORK/freetds/COPYING_LIB.txt"
+  # SQLite is in the public domain; its notice is the header's blessing.
+  mkdir -p "$L/sqlite" && sed -n '2,10s/^\*\* \{0,1\}//p' "$WORK/sqlite/sqlite3.h" > "$L/sqlite/LICENSE.txt"
   # Linked in by the compiler: the MinGW-w64 runtime and libgcc (GPL with
   # the GCC Runtime Library Exception).
   copy mingw-w64 /usr/share/doc/mingw-w64-common/copyright
@@ -287,6 +314,7 @@ libiconv   GNU libiconv (LGPL-2.1-or-later)
 libxml2    libxml2 (MIT)
 libxslt    libxslt (MIT)
 freetds    FreeTDS (LGPL-2.0-or-later)
+sqlite     SQLite (public domain)
 mingw-w64  MinGW-w64 runtime (various permissive licenses, see file)
 libgcc     GCC runtime (GPL-3.0 with the GCC Runtime Library Exception)
 
@@ -296,7 +324,7 @@ tiny_tds: FreeTDS and libiconv). See ocran's runtime/LICENSES.md.
 TXT
 }
 
-for step in ${STEPS:-zlib libffi yaml openssl libiconv libxml2 libxslt freetds ruby gemexts runtime licenses}; do
+for step in ${STEPS:-zlib libffi yaml openssl libiconv libxml2 libxslt freetds sqlite ruby gemexts runtime licenses}; do
   echo "==> $step"
   "build_$step"
   cd "$BUILD"

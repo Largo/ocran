@@ -54,6 +54,7 @@ module Ocran
     GEM_EXTCONF_ARGS = {
       "nokogiri" => ["--use-system-libraries"],
       "tiny_tds" => ["--with-freetds-dir=@SDK_DEPS@"],
+      "sqlite3" => ["--enable-system-libraries"],
     }.freeze
 
     def extconf_args(gem_name)

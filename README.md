@@ -292,7 +292,7 @@ goes through these steps in order of impact.
   `nmake` of Visual Studio Build Tools, from a developer prompt; for a
   Linux runtime `musl-gcc`; for macOS clang. Gems that
   need a C library get the one the SDK provides: nokogiri uses its
-  libxml2/libxslt, tiny_tds its FreeTDS. A precompiled platform gem is
+  libxml2/libxslt, tiny_tds its FreeTDS, sqlite3 its SQLite. A precompiled platform gem is
   built from its source gem of the same version, which OCRAN fetches from
   the configured gem sources into `~/.cache/ocran/gems`, together with the
   gems its build needs that are not installed (nokogiri's extconf.rb needs
@@ -317,13 +317,24 @@ goes through these steps in order of impact.
   executable are found through `ENV["OCRAN_EXECUTABLE"]`. `--windows` makes
   a GUI-subsystem executable; `--icon` and the version-resource options
   work as for the stub, on any build host (OCRAN writes the resources in
-  Ruby). `--dll` and the output-directory formats do not apply.
+  Ruby). `--dll` does not apply. `--output-dir <dir>` and
+  `--output-zip <file>` put the executable into a directory or a zip
+  archive, together with the DLLs `--runtime-dll` ships next to it - the
+  whole application in one place to copy or unzip:
+
+  ```
+  ocran app.rb --static-runtime RUNTIME --runtime-dll sqlite3 --output-zip app.zip
+  unzip -l app.zip                          # app.exe, libsqlite3-0.dll
+  ```
+
   Experimental.
 
 * `--runtime-dll <lib,...>`: With `--static-runtime`, link these C libraries of the
   runtime's SDK as DLLs shipped next to the executable rather than into it
-  (the SDK has DLL builds of `iconv` and `sybdb`, the LGPL libraries).
-  OCRAN copies them, and the DLLs they need, next to the executable.
+  (the Windows SDK has DLL builds of `iconv` and `sybdb`, the LGPL
+  libraries, and of `sqlite3`, for an application that wants a
+  replaceable SQLite). OCRAN copies them, and the DLLs they need, next to
+  the executable, or into `--output-dir` / `--output-zip`.
 
 * `--cosmo-ruby <ruby.com>`: Package a cosmopolitan-built Ruby (an APE)
   as the bundled interpreter instead of the host Ruby. The produced

@@ -81,6 +81,22 @@ build_freetds() {
   rm -f "$DEPS"/lib/*.la
 }
 
+# SQLite (public domain), from its amalgamation, with the options of the
+# MinGW build (see ../build-runtime.sh): the sqlite3 gem links it.
+build_sqlite() {
+  fetch sqlite
+  cd "$WORK/sqlite"
+  musl-gcc $CFLAGS_COMMON $CPPFLAGS_COMMON -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 \
+    -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_PERCENTILE -DSQLITE_ENABLE_COLUMN_METADATA \
+    -DSQLITE_ENABLE_DBPAGE_VTAB -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 \
+    -DSQLITE_USE_URI=1 -c sqlite3.c -o sqlite3.o
+  mkdir -p "$DEPS/lib/pkgconfig" "$DEPS/include"
+  rm -f "$DEPS/lib/libsqlite3.a" && ar rcs "$DEPS/lib/libsqlite3.a" sqlite3.o
+  cp sqlite3.h sqlite3ext.h "$DEPS/include/"
+  printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: SQLite\nDescription: SQL database engine\nVersion: %s\nLibs: -L${libdir} -lsqlite3\nCflags: -I${includedir}\n' \
+    "$DEPS" "$(lock sqlite 2)" > "$DEPS/lib/pkgconfig/sqlite3.pc"
+}
+
 build_openssl() {
   fetch openssl
   cd "$WORK/openssl"
@@ -173,6 +189,8 @@ build_licenses() {
   copy libxml2 "$WORK/libxml2/Copyright"
   copy libxslt "$WORK/libxslt/Copyright"
   copy freetds "$WORK/freetds/COPYING_LIB.txt"
+  # SQLite is in the public domain; its notice is the header's blessing.
+  mkdir -p "$L/sqlite" && sed -n '2,10s/^\*\* \{0,1\}//p' "$WORK/sqlite/sqlite3.h" > "$L/sqlite/LICENSE.txt"
   copy musl /usr/share/doc/musl/copyright
   copy libgcc "/usr/share/doc/gcc-$(gcc -dumpversion | cut -d. -f1)-base/copyright"
   cat > "$L/README.txt" <<'TXT'
@@ -188,6 +206,7 @@ zlib       zlib (zlib license)
 libxml2    libxml2 (MIT)
 libxslt    libxslt (MIT)
 freetds    FreeTDS (LGPL-2.0-or-later)
+sqlite     SQLite (public domain)
 musl       musl libc (MIT)
 libgcc     GCC runtime (GPL-3.0 with the GCC Runtime Library Exception)
 
@@ -196,7 +215,7 @@ extension uses it (tiny_tds). See ocran's runtime/LICENSES.md.
 TXT
 }
 
-for step in ${STEPS:-zlib libffi yaml openssl libxml2 libxslt freetds ruby gemexts runtime licenses}; do
+for step in ${STEPS:-zlib libffi yaml openssl libxml2 libxslt freetds sqlite ruby gemexts runtime licenses}; do
   echo "==> $step"
   "build_$step"
   cd "$BUILD"

@@ -52,10 +52,23 @@ class TestOption < Minitest::Test
 
   def test_static_runtime_rejects_other_outputs_and_stub_only_options
     Dir.mkdir("rt")
-    assert_rejected(/--output-dir cannot be used with --static-runtime/, "app.rb", "--static-runtime", "rt", "--output-dir", "out")
-    assert_rejected(/--output-zip cannot be used with --static-runtime/, "app.rb", "--static-runtime", "rt", "--output-zip", "o.zip")
+    assert_rejected(/--innosetup cannot be used with --static-runtime/, "app.rb", "--static-runtime", "rt", "--innosetup", "app.iss", "--no-lzma", "--chdir-first")
     assert_rejected(/--debug-extract cannot be used with --static-runtime/, "app.rb", "--static-runtime", "rt", "--debug-extract")
     assert_rejected(/is not a directory/, "app.rb", "--static-runtime", "missing")
+  end
+
+  # The executable and its --runtime-dll DLLs go into the directory or zip.
+  def test_static_runtime_with_output_dir_or_zip
+    Dir.mkdir("rt")
+    File.write("rt/runtime.json", '{"format": 1, "os": "windows"}')
+    option = parse("app.rb", "--static-runtime", "rt", "--runtime-dll", "sqlite3", "--output-dir", "out")
+    assert_equal File.expand_path("out"), option.output_dir.to_s
+    assert_equal "app.exe", option.output_executable.basename.to_s
+    option = parse("app.rb", "--static-runtime", "rt", "--output-zip", "o.zip", "--output", "tool")
+    assert_equal File.expand_path("o.zip"), option.output_zip.to_s
+    assert_equal "tool.exe", option.output_executable.basename.to_s
+    assert_rejected(/--output-dir and --output-zip cannot be used together/,
+                    "app.rb", "--static-runtime", "rt", "--output-dir", "out", "--output-zip", "o.zip")
   end
 
   def test_windows_option_follows_the_static_runtime_os

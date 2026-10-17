@@ -63,8 +63,8 @@ jobs:
           codesign -dv "$rt/ocran-runtime"
           codesign --verify --strict "$rt/ocran-runtime"
 
-      - name: Install nokogiri for the build host
-        run: gem install nokogiri --no-document
+      - name: Install nokogiri and sqlite3 for the build host
+        run: gem install nokogiri sqlite3 --no-document
 
       - name: Smoke tests
         env:

@@ -120,6 +120,15 @@ class TestRuntimeSdk < Minitest::Test
     assert_match(/No DLL build of ssl .*available: sybdb/, error.message)
   end
 
+  # Gems whose C library the SDK has build against it, not their own copy.
+  def test_extconf_args_use_the_sdk_libraries
+    sdk = write_sdk("gcc", [@cc, "@EXTRA@"])
+    assert_equal ["--enable-system-libraries"], sdk.extconf_args("sqlite3")
+    assert_equal ["--use-system-libraries"], sdk.extconf_args("nokogiri")
+    assert_equal ["--with-freetds-dir=#{@sdk}/deps"], sdk.extconf_args("tiny_tds")
+    assert_empty sdk.extconf_args("bcrypt")
+  end
+
   def test_extension_registration_source
     sdk = write_sdk("gcc", [@cc, "@EXTRA@"])
     source = sdk.send(:exts_source, sdk.base_extensions +

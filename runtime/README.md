@@ -87,7 +87,8 @@ build collects the license texts of everything linked in into `LICENSES/`
 of the runtime directory, and ocran packs them into every executable as
 `ocran/licenses/`. GNU libiconv and FreeTDS (LGPL) are also built as DLLs,
 which `ocran --runtime-dll iconv,sybdb` ships next to the executable
-instead of linking them in.
+instead of linking them in; so is SQLite (`--runtime-dll sqlite3`,
+`libsqlite3-0.dll`), for applications that want it replaceable.
 
 ## C extensions of the application's gems
 
@@ -199,8 +200,9 @@ reading files, `require_relative`, autoload, `DATA`, json, psych, zlib,
 digest, arguments, the exit status, and that every loaded file comes from
 inside the executable; HTTPS with the system's trust store, and that an
 untrusted certificate is refused. Executables for another system are only
-built. `OCRAN_SMOKE_GEMS=1` adds nokogiri (installed for the build host's
-Ruby), built from source against the runtime's SDK at packaging time.
+built. `OCRAN_SMOKE_GEMS=1` adds nokogiri and sqlite3 (installed for the
+build host's Ruby), built from source against the runtime's SDK at
+packaging time.
 
 ### mswin (MSVC Build Tools)
 
@@ -250,10 +252,12 @@ compiler on the build host (see the main README).
 ## Known gaps
 
 * A gem whose C extension needs a C library the SDK does not have (it has
-  zlib, OpenSSL, libyaml, libffi, libiconv, libxml2, libxslt, FreeTDS)
+  zlib, OpenSSL, libyaml, libffi, libiconv, libxml2, libxslt, FreeTDS,
+  SQLite)
   needs that library added to the runtime build first.
-* The mswin runtime's SDK does not have libiconv, libxml2, libxslt and
-  FreeTDS yet (nokogiri and tiny_tds need the MinGW runtime for now).
+* The mswin runtime's SDK does not have libiconv, libxml2, libxslt,
+  FreeTDS and SQLite yet (nokogiri, tiny_tds and sqlite3 need the MinGW
+  runtime for now).
 * Linux: x86_64 only so far (aarch64 needs a musl cross compiler).
 * macOS: tested on arm64 only (an x86_64 build should work the same way
   on an Intel Mac); packaging needs a Mac, since every executable is

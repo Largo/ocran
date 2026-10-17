@@ -1702,7 +1702,9 @@ module Ocran
     end
 
     # --static-runtime: the application appended as a ZIP archive to a statically
-    # linked Windows Ruby (see StaticRuntimeBuilder).
+    # linked Windows Ruby (see StaticRuntimeBuilder). With --output-dir or
+    # --output-zip the executable goes into that directory or zip archive,
+    # together with the DLLs --runtime-dll ships next to it.
     def build_static_runtime_exe
       require_relative "static_runtime_builder"
 
@@ -1724,7 +1726,30 @@ module Ocran
         warning "--dll has no effect with --static-runtime: a DLL cannot be loaded from inside the executable"
       end
 
-      output = @option.output_executable
+      name = @option.output_executable.basename
+      if @option.output_zip
+        require_relative "dir_builder"
+        require "tmpdir"
+
+        zip = Pathname(@option.output_zip)
+        Dir.mktmpdir("ocran") do |tmpdir|
+          build_static_runtime_into(runtime, Pathname(tmpdir) / name, host_api, bundled: true)
+          DirBuilder.create_zip(zip, tmpdir)
+        end
+        say "Finished building #{zip} (#{File.size(zip)} bytes)"
+      elsif @option.output_dir
+        @option.output_dir.mkpath
+        build_static_runtime_into(runtime, @option.output_dir / name, host_api, bundled: true)
+        say "Finished building directory #{@option.output_dir}"
+      else
+        build_static_runtime_into(runtime, @option.output_executable, host_api)
+      end
+    end
+
+    # Writes the --static-runtime executable to +output+ and the
+    # --runtime-dll DLLs next to it; +bundled+: into an output directory
+    # or zip archive, which then holds everything to ship.
+    def build_static_runtime_into(runtime, output, host_api, bundled: false)
       StaticRuntimeBuilder.new(output,
                            runtime: runtime,
                            host_ruby_api_version: host_api,
@@ -1747,7 +1772,8 @@ module Ocran
       end
       say "Finished building #{output} (#{output.size} bytes, #{builder.data_size} bytes of application data)"
       unless builder.shipped_dlls.empty?
-        say "Ship these DLLs next to #{output.basename}: #{builder.shipped_dlls.map { |d| d.basename.to_s }.join(", ")}"
+        dlls = builder.shipped_dlls.map { |d| d.basename.to_s }.join(", ")
+        say bundled ? "Added the DLLs #{dlls} next to #{output.basename}" : "Ship these DLLs next to #{output.basename}: #{dlls}"
       end
     end
 

@@ -24,6 +24,7 @@ case, ask someone qualified.
 | libxml2, libxslt | MIT | when an extension uses them (nokogiri) |
 | **GNU libiconv** (Windows only; musl and macOS have their own iconv) | **LGPL-2.1-or-later** | when an extension uses it (nokogiri, tiny_tds) |
 | **FreeTDS** | **LGPL-2.0-or-later** | when an extension uses it (tiny_tds) |
+| SQLite | public domain | when an extension uses it (sqlite3) |
 | MinGW-w64 runtime (Windows, MinGW build) | permissive (public domain, ZPL, MIT) | always |
 | musl libc (Linux build) | MIT | always |
 | libgcc (MinGW and Linux builds) | GPL-3.0 with the GCC Runtime Library Exception | always |
