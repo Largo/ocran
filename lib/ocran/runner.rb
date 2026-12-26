@@ -229,6 +229,8 @@ module Ocran
       # --wasm to a WebAssembly runtime; nothing was loaded, and none of the
       # packaging below applies.
       if @option.spinel? || @option.roundhouse? || @option.wasm_runtime
+        raise "--dry-run is not supported with --spinel, --roundhouse, or --wasm" if @option.dry_run?
+
         Dir.chdir(@pre_env.pwd)
         if @option.wasm_runtime
           require_relative "wasm_builder"
@@ -261,7 +263,9 @@ module Ocran
       require_relative "direction"
       direction = Direction.new(@post_env, @pre_env, @option)
 
-      if @option.use_inno_setup?
+      if @option.dry_run?
+        direction.build_dry_run
+      elsif @option.use_inno_setup?
         # Native on Windows; on POSIX allow it when an ISCC command is
         # available (e.g. via Wine wrapper scripts or in tests). Checked
         # here, before the files are collected, so a missing ISCC fails fast.

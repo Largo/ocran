@@ -1643,15 +1643,20 @@ class TestOcran < Minitest::Test
 
       Dir.mktmpdir(".ocrantest-zip-") do |tmpdir|
         if Gem.win_platform?
+          # Use .NET ZipFile::ExtractToDirectory (2-arg overload) directly:
+          # Windows PowerShell 5.1 inherits PSModulePath from PowerShell 7 on
+          # GitHub Actions runners and loads Microsoft.PowerShell.Archive 1.2.5,
+          # whose Expand-Archive -Force calls the .NET Core-only 3-arg overload.
           assert_system("powershell", "-NoProfile", "-Command",
-                        "Expand-Archive -Path '#{zip_path}' -DestinationPath '#{tmpdir}' -Force")
+                        "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('#{zip_path}', '#{tmpdir}')")
           launch_script = File.join(tmpdir, "helloworld.bat")
         else
           assert_system("unzip", "-q", zip_path, "-d", tmpdir)
           launch_script = File.join(tmpdir, "helloworld.sh")
         end
 
-        assert File.exist?(launch_script), "Launch script missing from zip: #{launch_script}"
+        assert File.exist?(launch_script),
+               "Launch script missing from zip: #{launch_script} (extracted: #{Dir.children(tmpdir).inspect})"
         assert Dir.exist?(File.join(tmpdir, "bin")), "bin/ missing from zip"
         assert Dir.exist?(File.join(tmpdir, "src")), "src/ missing from zip"
 

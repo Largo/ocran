@@ -26,11 +26,6 @@ class TestDirBuilder < Minitest::Test
     end
   end
 
-  def setup
-    skip "the zip command is used on POSIX build hosts only" if Gem.win_platform?
-    skip "zip command not installed" unless system("command -v zip > /dev/null 2>&1")
-  end
-
   # Rebuilding onto an existing archive used to merge the old entries into
   # the new one.
   def test_existing_archive_is_replaced
@@ -52,6 +47,8 @@ class TestDirBuilder < Minitest::Test
   # The libruby.so aliases are symlinks; followed, the library was stored
   # once per alias.
   def test_symlinks_are_stored_as_links
+    skip "symlinks require elevated privileges on Windows" if Gem.win_platform?
+
     Dir.mktmpdir do |tmp|
       zip = File.join(tmp, "app.zip")
       src = File.join(tmp, "src")
@@ -63,6 +60,25 @@ class TestDirBuilder < Minitest::Test
       modes = zip_modes(zip)
       assert_equal S_IFLNK, modes.fetch("libruby.so") & S_IFMT
       refute_equal S_IFLNK, modes.fetch("libruby.so.4.0") & S_IFMT
+    end
+  end
+
+  # Windows PowerShell 5.1 Expand-Archive (Microsoft.PowerShell.Archive 1.0.1.0)
+  # fails when a ZIP contains trailing-'/' directory entries.
+  def test_no_trailing_slash_directory_entries
+    Dir.mktmpdir do |tmp|
+      zip = File.join(tmp, "app.zip")
+      src = File.join(tmp, "src")
+      Dir.mkdir(src)
+      Dir.mkdir(File.join(src, "bin"))
+      Dir.mkdir(File.join(src, "empty"))
+      File.write(File.join(src, "bin", "ruby"), "bin")
+      File.write(File.join(src, "app.bat"), "@echo off\r\n")
+      Ocran::DirBuilder.create_zip(zip, src)
+
+      names = zip_modes(zip).keys
+      assert_equal ["app.bat", "bin/ruby"], names.sort
+      assert names.none? { |n| n.end_with?("/") }
     end
   end
 end

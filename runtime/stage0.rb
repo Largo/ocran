@@ -35,8 +35,16 @@ module OcranRuntime
         @io.pos = e.local_offset + 30 + nlen + xlen
         @io.read(e.csize)
       end
-      data = Zlib::Inflate.new(-Zlib::MAX_WBITS).inflate(data) if e.method == 8
-      raise "ocran: unsupported compression for #{name}" unless e.method == 0 || e.method == 8
+      if e.method == 8
+        inflater = Zlib::Inflate.new(-Zlib::MAX_WBITS)
+        data = begin
+          inflater.inflate(data)
+        ensure
+          inflater.close
+        end
+      elsif e.method != 0
+        raise "ocran: unsupported compression for #{name}"
+      end
       raise "ocran: CRC mismatch for #{name}" unless Zlib.crc32(data) == e.crc
       data
     end
@@ -83,8 +91,10 @@ module OcranRuntime
         @io.pos = pe + 24
         ddir = pe + 24 + (@io.read(2).unpack1("v") == 0x20b ? 112 : 96)
         @io.pos = ddir + 4 * 8 # IMAGE_DIRECTORY_ENTRY_SECURITY
-        cert_offset, = @io.read(8).unpack("VV")
-        stop = cert_offset unless cert_offset.zero?
+        cert_offset, cert_size = @io.read(8).unpack("VV")
+        if cert_size > 0 && cert_offset > 0 && cert_offset < stop && cert_size <= stop - cert_offset
+          stop = cert_offset
+        end
       end
 
       tail_start = [stop - 65_557, 0].max

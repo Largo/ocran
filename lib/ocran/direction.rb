@@ -1772,5 +1772,12 @@ module Ocran
       say "Finished building #{@option.output_executable} (#{@option.output_executable.size} bytes)"
       say "After decompression, the data will expand to #{builder.data_size} bytes."
     end
+
+    def build_dry_run
+      require_relative "dry_run_builder"
+
+      DryRunBuilder.new(&to_proc) => builder
+      puts builder.format_report unless @option.quiet?
+    end
   end
 end

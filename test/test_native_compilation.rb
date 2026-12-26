@@ -17,7 +17,7 @@ class TestNativeCompilation < Minitest::Test
   Ocran = File.join(OcranRoot, "exe", "ocran")
 
   def setup
-    @tmp = Dir.mktmpdir(".ocrantest-native-")
+    @tmp = File.realpath(Dir.mktmpdir(".ocrantest-native-"))
   end
 
   def teardown

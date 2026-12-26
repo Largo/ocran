@@ -17,3 +17,5 @@ src/stub
 .ape-*
 # Agent worktrees
 /.claude/worktrees/
+# macOS Finder metadata
+.DS_Store

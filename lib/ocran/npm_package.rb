@@ -47,7 +47,13 @@ module Ocran
       require "uri"
 
       uri = URI(url)
-      response = Net::HTTP.get_response(uri)
+      unless uri.is_a?(URI::HTTPS)
+        raise "refusing non-HTTPS URL #{url}"
+      end
+
+      response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: true, open_timeout: 30, read_timeout: 120) do |http|
+        http.request(Net::HTTP::Get.new(uri))
+      end
       case response
       when Net::HTTPSuccess
         response.body
@@ -85,10 +91,18 @@ module Ocran
 
             path = File.join(dir, file)
             FileUtils.mkdir_p(File.dirname(path))
-            # Written under a temporary name first: a half-written file must
-            # not pass for a cached one.
-            File.binwrite("#{path}.part", entry.read)
-            File.rename("#{path}.part", path)
+            # Written under a unique temporary name first: a half-written file
+            # must not pass for a cached one, and concurrent builds must not
+            # collide on the same staging file.
+            tmp = "#{path}.part.#{Process.pid}.#{Thread.current.object_id}"
+            renamed = false
+            begin
+              File.binwrite(tmp, entry.read)
+              File.rename(tmp, path)
+              renamed = true
+            ensure
+              File.delete(tmp) if !renamed && File.exist?(tmp)
+            end
           end
         end
       end

@@ -76,16 +76,20 @@ module Ocran
     # what makes an otherwise valid archive unusable inside an APE.
     S_IFREG = 0o100000
     S_IFDIR = 0o040000
+    S_IFLNK = 0o120000
     DEFAULT_FILE_MODE = 0o644
     DEFAULT_DIRECTORY_MODE = 0o755
+    DEFAULT_SYMLINK_MODE = 0o777
 
     # An archive member to add. +name+ is the archive-relative path (with
     # forward slashes, no leading slash); a name ending in "/" is a
     # directory entry with no content. +source+ is a path to read the
     # content from, +data+ is the content itself; exactly one of them is
-    # given for a file entry.
-    Entry = Struct.new(:name, :source, :data, :mode, :mtime, keyword_init: true) do
-      def directory? = name.end_with?("/")
+    # given for a file entry. When +symlink+ is true, +data+ is the link
+    # target path (stored uncompressed with S_IFLNK in UNIX external attrs).
+    Entry = Struct.new(:name, :source, :data, :mode, :mtime, :symlink, keyword_init: true) do
+      def directory? = !symlink && name.end_with?("/")
+      def symlink? = !!symlink
 
       def content
         return "".b if directory?
@@ -102,6 +106,26 @@ module Ocran
 
     module_function
 
+    # Creates a new ZIP archive at +path+ from +entries+, replacing any
+    # existing file atomically. Does not synthesize parent directory entries
+    # by default so the resulting archive stays compatible with legacy
+    # extractors such as Windows PowerShell 5.1 Expand-Archive (which fails
+    # on trailing-'/' directory entries).
+    def create(path, entries, parent_directories: false)
+      entries = entries.reject(&:nil?)
+      tmp = "#{path}.part.#{Process.pid}.#{Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)}"
+      empty_eocd = [EOCD_SIGNATURE, 0, 0, 0, 0, 0, 0, 0].pack("a4vvvvVVv")
+      begin
+        File.binwrite(tmp, empty_eocd)
+        append(tmp, entries, parent_directories: parent_directories) unless entries.empty?
+        File.rename(tmp, path)
+      rescue Exception
+        File.delete(tmp) if File.exist?(tmp)
+        raise
+      end
+      File.size(path)
+    end
+
     # Appends the given entries to the ZIP archive at the end of +path+,
     # in place. Returns the number of bytes the file grew by.
     #
@@ -110,7 +134,7 @@ module Ocran
     # contains (a duplicate name is not a format error, but for the APE it
     # would mean an application file silently overriding part of the
     # interpreter's own standard library).
-    def append(path, entries)
+    def append(path, entries, parent_directories: true)
       entries = entries.reject(&:nil?)
       return 0 if entries.empty?
 
@@ -119,13 +143,18 @@ module Ocran
         central = read_central_directory(io, eocd)
         existing = central_directory_names(central)
 
+        seen_new = {}
         entries.each do |entry|
           if existing.include?(entry.name)
             raise "cannot add #{entry.name} to #{path}: the archive already contains an entry with that name"
           end
+          if seen_new[entry.name]
+            raise "cannot add #{entry.name} to #{path}: duplicate entry name"
+          end
+          seen_new[entry.name] = true
         end
 
-        entries = with_parent_directories(entries, existing)
+        entries = with_parent_directories(entries, existing) if parent_directories
         check_limits(eocd, central, entries)
 
         before = io.size
@@ -194,18 +223,32 @@ module Ocran
       io.seek(size - tail_size)
       tail = io.read(tail_size)
 
-      offset = tail.rindex(EOCD_SIGNATURE)
-      unless offset
-        raise "#{path} does not end in a ZIP archive (no end-of-central-directory record found); " \
-              "it cannot be a cosmopolitan APE with an embedded ZIP store"
+      search_from = tail.bytesize
+      offset = nil
+      cd_offset = cd_size = total_entries = nil
+      while (candidate = tail.rindex(EOCD_SIGNATURE, search_from))
+        if candidate + EOCD_SIZE <= tail.bytesize
+          _sig, _disk, _cd_disk, _disk_entries, tot, cds, cdo, comment_length =
+            tail.byteslice(candidate, EOCD_SIZE).unpack("a4vvvvVVv")
+          eocd_start = size - tail_size + candidate
+          locator_at = candidate - ZIP64_EOCD_LOCATOR_SIZE
+          zip64_locator = locator_at >= 0 && tail.byteslice(locator_at, 4) == ZIP64_EOCD_LOCATOR_SIGNATURE
+          if eocd_start + EOCD_SIZE + comment_length == size && (cdo + cds == eocd_start || zip64_locator)
+            offset = candidate
+            total_entries, cd_size, cd_offset = tot, cds, cdo
+            break
+          end
+        end
+        break if candidate.zero?
+        search_from = candidate - 1
       end
 
-      _signature, _disk, _cd_disk, _disk_entries, total_entries, cd_size, cd_offset, comment_length =
-        tail.byteslice(offset, EOCD_SIZE).unpack("a4vvvvVVv")
-
-      eocd_start = size - tail_size + offset
-      unless eocd_start + EOCD_SIZE + comment_length == size
-        raise "#{path} has trailing data after its ZIP archive; OCRAN cannot append to it"
+      unless offset
+        if tail.rindex(EOCD_SIGNATURE)
+          raise "#{path} has trailing data after its ZIP archive; OCRAN cannot append to it"
+        end
+        raise "#{path} does not end in a ZIP archive (no end-of-central-directory record found); " \
+              "it cannot be a cosmopolitan APE with an embedded ZIP store"
       end
 
       # A ZIP64 archive has its end-of-central-directory locator right
@@ -248,7 +291,7 @@ module Ocran
     def write_local(io, entry)
       content = entry.content
       crc = Zlib.crc32(content)
-      compressed, method = compress(content)
+      compressed, method = entry.symlink? ? [content, METHOD_STORED] : compress(content)
 
       name = entry.name.b
       flags = name.ascii_only? ? 0 : FLAG_UTF8
@@ -269,7 +312,9 @@ module Ocran
     # The UNIX st_mode an extractor (and zipos) should report for the
     # entry: the permission bits plus the file type.
     def st_mode(entry)
-      if entry.directory?
+      if entry.symlink?
+        S_IFLNK | (entry.mode || DEFAULT_SYMLINK_MODE)
+      elsif entry.directory?
         S_IFDIR | (entry.mode || DEFAULT_DIRECTORY_MODE)
       else
         S_IFREG | (entry.mode || DEFAULT_FILE_MODE)

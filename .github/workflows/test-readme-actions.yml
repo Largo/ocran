@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-14, macos-15-intel]
+        os: [windows-latest, ubuntu-24.04, macos-latest]
         ruby: ['3.4', '4.0']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
