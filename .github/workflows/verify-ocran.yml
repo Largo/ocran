@@ -97,9 +97,9 @@ jobs:
           - os: ubuntu-24.04-arm
             ruby: '4.0'
             label: linux-arm64-ruby4.0
-          - os: macos-latest
+          - os: macos-15-intel
             ruby: '4.0'
-            label: macos-arm64-ruby4.0
+            label: macos-x64-ruby4.0
           - os: windows-latest
             ruby: '3.4'
             label: windows-x64-ruby3.4
