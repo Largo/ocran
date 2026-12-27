@@ -69,10 +69,16 @@ jobs:
         os: [macos-15-intel]
         ruby: ['3.3', '3.4', '4.0']
     runs-on: ${{ matrix.os }}
+    env:
+      # Homebrew dropped Intel x86_64 binary bottles in September 2026, so
+      # `brew install fox swig` compiles the FOX/X11 stack from source and
+      # exceeds GitHub's 6h job timeout; GUI packaging is covered on Linux and
+      # Windows.
+      BUNDLE_WITHOUT: gui
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: ruby/setup-ruby-pkgs@2233d39c1315c667a2970436418b520a6300124e # v1.33.5
+      - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
@@ -80,12 +86,9 @@ jobs:
           # under vendor/bundle: its binstubs call `ruby3.3`, which the
           # runners do not have, and every cache hit restored them.
           cache-version: 1
-          brew: "xz fox swig"
 
-      - name: Install and start XQuartz
-        run: |
-          brew install --cask xquartz
-          open -a XQuartz
+      - name: Ensure xz is available
+        run: command -v xz || brew install xz
 
       - name: Build stub and run tests
         run: |
@@ -115,11 +118,6 @@ jobs:
         ruby: [ '3.3', '3.4', '4.0' ]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Install XQuartz
-        run: |
-          brew install --cask xquartz
-          open -a XQuartz
-
       - name: Download packed binary
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

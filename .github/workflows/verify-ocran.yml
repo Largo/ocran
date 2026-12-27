@@ -122,7 +122,7 @@ jobs:
 
       - name: Install build dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install xz
+        run: command -v xz || brew install xz
 
       - name: Build C stub
         run: rake build

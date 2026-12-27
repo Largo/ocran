@@ -2724,7 +2724,8 @@ class TestOcran < Minitest::Test
   # is included. The fixture exits immediately at runtime so we can verify a
   # clean exit without needing a display or user interaction.
   def test_glimmer_libui
-    skip "glimmer-dsl-libui gem not available" unless Gem::Specification.find_all_by_name("glimmer-dsl-libui").any? or ENV["GITHUB_ACTIONS"]
+    gui_excluded = ENV["BUNDLE_WITHOUT"]&.split(/[: ]/)&.include?("gui")
+    skip "glimmer-dsl-libui gem not available" unless Gem::Specification.find_all_by_name("glimmer-dsl-libui").any? || (ENV["GITHUB_ACTIONS"] && !gui_excluded)
     with_fixture "glimmer_libui" do
       assert_system("ruby", ocran, "glimmer_libui.rb", *DefaultArgs)
       assert File.exist?(exe_name("glimmer_libui"))
