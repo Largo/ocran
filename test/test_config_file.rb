@@ -43,7 +43,7 @@ class TestConfigFile < Minitest::Test
     opt = Ocran::Option.new
     opt.parse(["--config", "ocran.yml"])
 
-    assert_equal File.expand_path("app.rb"), opt.script.to_s
+    assert_equal File.realpath("app.rb"), opt.script.to_s
     assert_equal 2, opt.source_files.size
     refute opt.enable_compression?
     assert opt.chdir_exe_dir?

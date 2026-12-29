@@ -1102,9 +1102,9 @@ module Ocran
       src_load_path = []
       # Add loaded libraries (features, gems)
       say "Adding library files"
-      added_load_paths = (@post_env.load_path - @pre_env.load_path).map { |load_path| Pathname(@post_env.expand_path(load_path)) }
-      pre_working_directory = Pathname(@pre_env.pwd)
-      working_directory = Pathname(@post_env.pwd)
+      added_load_paths = (@post_env.load_path - @pre_env.load_path).map { |load_path| canonical_dir_path(@post_env.expand_path(load_path)) }
+      pre_working_directory = canonical_dir_path(@pre_env.pwd)
+      working_directory = canonical_dir_path(@post_env.pwd)
       features.each do |feature|
         # With --cosmo-ruby, files of the host Ruby installation must not
         # be packed: the payload interpreter resolves the standard library
@@ -1129,7 +1129,7 @@ module Ocran
           source_files << feature
           next
         end
-        abs_load_path = Pathname(@post_env.expand_path(load_path))
+        abs_load_path = canonical_dir_path(@post_env.expand_path(load_path))
         if abs_load_path == pre_working_directory
           verbose "\tlibfile: #{feature} -> src (pre-working-dir load path)"
           source_files << feature
@@ -1375,6 +1375,14 @@ module Ocran
       [files, skipped]
     end
 
+    def canonical_dir_path(path)
+      pathname = Pathname(path)
+      pathname.realpath
+    rescue SystemCallError
+      pathname
+    end
+    private :canonical_dir_path
+
     # Maps an absolute build-machine path to its location (relative to the
     # extraction root) inside the packed application, mirroring where
     # #construct places files. Returns nil when the path is not packed.
@@ -1387,6 +1395,13 @@ module Ocran
         GEMDIR / path.relative_path_from(gem_path)
       elsif path.subpath?(src_prefix)
         SRCDIR / path.relative_path_from(src_prefix)
+      else
+        canonical = begin
+          path.directory? ? path.realpath : (path.dirname.realpath / path.basename)
+        rescue SystemCallError
+          nil
+        end
+        SRCDIR / canonical.relative_path_from(src_prefix) if canonical && canonical.subpath?(src_prefix)
       end
     end
     private :packed_rubyopt_path

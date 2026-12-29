@@ -608,10 +608,25 @@ EOF
         expanded.each do |f|
           if File.directory?(f)
             raise "#{f} is empty!" if Dir.empty?(f)
+            # Canonicalize the root directory (e.g. /var -> /private/var on
+            # macOS) so user-supplied paths share a common prefix with the
+            # realpaths Ruby's require_relative records in $LOADED_FEATURES,
+            # without dereferencing symlinks inside the directory.
+            dir = begin
+              Pathname.new(f).realpath
+            rescue SystemCallError
+              Pathname.new(f).expand_path
+            end
             # If a directory is passed, we want all files under that directory
-            @options[:source_files] += Pathname.new(f).find.reject(&:directory?).map(&:expand_path)
+            @options[:source_files] += dir.find.reject(&:directory?)
           else
-            @options[:source_files] << Pathname.new(f).expand_path
+            path = Pathname.new(f).expand_path
+            canonical = begin
+              path.dirname.realpath / path.basename
+            rescue SystemCallError
+              path
+            end
+            @options[:source_files] << canonical
           end
         end
       end
