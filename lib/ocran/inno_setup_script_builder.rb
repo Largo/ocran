@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require "pathname"
 require "tempfile"
 require_relative "file_path_set"
 require_relative "windows_command_escaping"
@@ -45,7 +46,7 @@ module Ocran
 
     include WindowsCommandEscaping
 
-    def initialize(inno_setup_script)
+    def initialize(inno_setup_script, system32_dir: default_system32_dir)
       # ISSC generates the installer files relative to the directory of the
       # ISS file. Therefore, it is necessary to create Tempfiles in the
       # working directory.
@@ -55,6 +56,9 @@ module Ocran
       end
       @dirs = FilePathSet.new
       @files = FilePathSet.new
+      @system32_dir = system32_dir ? Pathname.new(system32_dir).cleanpath.to_s.tr("\\", "/").downcase : nil
+      @staged_sources = {}
+      @staged_files = []
     end
 
     def build
@@ -98,8 +102,56 @@ module Ocran
         raise "The file does not exist (#{source})"
       end
 
-      @files.add?(source, target)
+      @files.add?(stage_system32_source(source), target)
     end
+
+    def cleanup
+      @staged_files.each do |file|
+        file.close!
+      rescue StandardError
+        nil
+      end
+      @staged_files.clear
+      @staged_sources.clear
+    end
+
+    def default_system32_dir
+      return nil unless Gem.win_platform?
+
+      root = (ENV["SystemRoot"] || "C:/Windows").tr("\\", "/").chomp("/")
+      "#{root}/system32"
+    end
+    private :default_system32_dir
+
+    # Inno Setup's ISCC.exe is a 32-bit x86 binary, so Windows WOW64 redirects
+    # C:\Windows\System32 paths it opens to SysWOW64. On 64-bit Windows that
+    # breaks 64-bit-only DLLs such as VCRUNTIME140_1.dll (file not found) and
+    # silently bundles 32-bit copies of dual-arch DLLs such as VCRUNTIME140.dll.
+    # Copy System32 inputs from this 64-bit Ruby process into a temporary file
+    # outside System32 so ISCC reads the true native-architecture bytes.
+    def stage_system32_source(source)
+      return source unless @system32_dir
+
+      key = Pathname.new(source).cleanpath.to_s.tr("\\", "/").downcase
+      return source unless key.start_with?("#{@system32_dir.chomp("/")}/")
+
+      @staged_sources[key] ||= begin
+        src = source.to_s
+        ext = File.extname(src)
+        base = File.basename(src, ext)
+        tmp = Tempfile.new(["#{base}-", ext], binmode: true)
+        begin
+          IO.copy_stream(src, tmp)
+          tmp.close
+        rescue StandardError
+          tmp.close!
+          raise
+        end
+        @staged_files << tmp
+        tmp.path
+      end
+    end
+    private :stage_system32_source
 
     # Inno Setup expands "{...}" as a constant (e.g. {app}) in the Name,
     # DestDir and DestName parameters, and "{{" is how a literal brace is

@@ -1489,51 +1489,54 @@ module Ocran
     def build_inno_setup_installer
       require_relative "inno_setup_script_builder"
       iss_builder = InnoSetupScriptBuilder.new(@option.inno_setup_script)
+      begin
+        require_relative "launcher_batch_builder"
+        launcher_builder = LauncherBatchBuilder.new(
+          chdir_before: @option.chdir_before?,
+          title: @option.output_executable.basename.sub_ext("")
+        )
 
-      require_relative "launcher_batch_builder"
-      launcher_builder = LauncherBatchBuilder.new(
-        chdir_before: @option.chdir_before?,
-        title: @option.output_executable.basename.sub_ext("")
-      )
+        # Record the launch events (exports + exec) so they can be replayed
+        # into the wrapper stub executable below.
+        require_relative "launcher_event_recorder"
+        recorder = LauncherEventRecorder.new(launcher_builder)
 
-      # Record the launch events (exports + exec) so they can be replayed
-      # into the wrapper stub executable below.
-      require_relative "launcher_event_recorder"
-      recorder = LauncherEventRecorder.new(launcher_builder)
+        require_relative "build_facade"
+        builder = BuildFacade.new(iss_builder, recorder)
 
-      require_relative "build_facade"
-      builder = BuildFacade.new(iss_builder, recorder)
-
-      if @option.icon_filename
-        builder.cp(@option.icon_filename, File.basename(@option.icon_filename))
-      end
-
-      construct(builder)
-
-      say "Build launcher batch file"
-      launcher_path = launcher_builder.build
-      verbose File.read(launcher_path)
-      builder.cp(launcher_path, "launcher.bat")
-
-      require "tmpdir"
-      Dir.mktmpdir("ocran") do |tmpdir|
-        if @option.wrapper_exe?
-          # Wrapper executable (pre-1.4/OCRA behavior): a small stub without
-          # embedded files that runs the installed application directly from
-          # {app}. It is installed next to the application files so that user
-          # Inno Setup scripts can reference it by the --output name, e.g. in
-          # [Run]/[UninstallRun] entries or for Windows service registration.
-          wrapper_path = Pathname(tmpdir) / @option.output_executable.basename
-          build_wrapper_exe(wrapper_path) { |stub| recorder.replay(stub) }
-          builder.cp(wrapper_path, wrapper_path.basename)
+        if @option.icon_filename
+          builder.cp(@option.icon_filename, File.basename(@option.icon_filename))
         end
 
-        say "Build inno setup script file"
-        iss_path = iss_builder.build
-        verbose File.read(iss_path)
+        construct(builder)
 
-        say "Running Inno Setup Command-Line compiler (ISCC)"
-        iss_builder.compile(verbose: @option.verbose?)
+        say "Build launcher batch file"
+        launcher_path = launcher_builder.build
+        verbose File.read(launcher_path)
+        builder.cp(launcher_path, "launcher.bat")
+
+        require "tmpdir"
+        Dir.mktmpdir("ocran") do |tmpdir|
+          if @option.wrapper_exe?
+            # Wrapper executable (pre-1.4/OCRA behavior): a small stub without
+            # embedded files that runs the installed application directly from
+            # {app}. It is installed next to the application files so that user
+            # Inno Setup scripts can reference it by the --output name, e.g. in
+            # [Run]/[UninstallRun] entries or for Windows service registration.
+            wrapper_path = Pathname(tmpdir) / @option.output_executable.basename
+            build_wrapper_exe(wrapper_path) { |stub| recorder.replay(stub) }
+            builder.cp(wrapper_path, wrapper_path.basename)
+          end
+
+          say "Build inno setup script file"
+          iss_path = iss_builder.build
+          verbose File.read(iss_path)
+
+          say "Running Inno Setup Command-Line compiler (ISCC)"
+          iss_builder.compile(verbose: @option.verbose?)
+        end
+      ensure
+        iss_builder.cleanup
       end
 
       say "Finished building installer file"
