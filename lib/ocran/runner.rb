@@ -44,6 +44,15 @@ module Ocran
       @option.warnings.each { |message| warning message }
 
       @ignore_modules = ObjectSpace.each_object(Module).to_a
+      if defined?(::Ruby::Box) && ::Ruby::Box.enabled?
+        # Creating a Ruby::Box clones pre-existing modules (Gem,
+        # RubyInstaller::Runtime, ...) as new Module objects and copies
+        # Object's built-in lazy autoloads onto the box itself. Record their
+        # names so attempt_load_autoload does not spuriously trigger RubyGems'
+        # internal autoloads (e.g. Gem::SpecFetcher -> net/http) inside boxes.
+        @ignore_module_names = @ignore_modules.filter_map { |mod| mod.name }.to_h { |name| [name, true] }
+        @ignore_top_autoloads = Object.constants.select { |c| Object.autoload?(c) }.to_h { |c| [c, true] }
+      end
     end
 
     def run
@@ -195,9 +204,18 @@ module Ocran
     # ones, then attempts to load them.
     def attempt_load_autoload(ignore_modules = [])
       checked_modules = ignore_modules.inject({}) { |h, mod| h[mod] = true; h }
+      box_enabled = defined?(::Ruby::Box) && ::Ruby::Box.enabled?
+      ignore_names = box_enabled ? (@ignore_module_names || {}) : nil
+      ignore_top = box_enabled ? (@ignore_top_autoloads || {}) : nil
       while ObjectSpace.each_object(Module).count { |mod|
         next if checked_modules.include?(mod)
+        if box_enabled && !mod.is_a?(::Ruby::Box) && (name = mod.name) && ignore_names[name]
+          checked_modules[mod] = true
+          next
+        end
+        is_box = box_enabled && mod.is_a?(::Ruby::Box)
         mod.constants.each do |const|
+          next if is_box && ignore_top[const]
           next unless mod.autoload?(const)
           say "Attempting to trigger autoload of #{mod}::#{const}"
           begin

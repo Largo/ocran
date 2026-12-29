@@ -137,8 +137,14 @@ class TestRuby4Packaging < Minitest::Test
     skip "Ruby::Box is Ruby 4.0+" unless defined?(::Ruby::Box)
 
     FileUtils.mkdir_p(File.join(@tmp, "box_app", "lib"))
+    File.write(File.join(@tmp, "box_app", "lib", "boxed_lazy.rb"), <<~RUBY)
+      module BoxedHelper
+        Lazy = "FROM_LAZY"
+      end
+    RUBY
     File.write(File.join(@tmp, "box_app", "lib", "boxed_helper.rb"), <<~RUBY)
       module BoxedHelper
+        autoload :Lazy, File.expand_path("boxed_lazy", __dir__)
         def self.value = "FROM_BOX"
       end
     RUBY
@@ -154,7 +160,8 @@ class TestRuby4Packaging < Minitest::Test
       $box.eval("require 'base64'; require #{helper.inspect}")
       encoded = $box.eval('Base64.strict_encode64("box")')
       val = $box.eval("BoxedHelper.value")
-      puts "BOX_OK:#{Ruby::Box.enabled?}:#{encoded}:#{val}"
+      lazy = ENV["OCRAN_BOX_RUNTIME"] == "1" ? $box.eval("BoxedHelper::Lazy") : "SKIP"
+      puts "BOX_OK:#{Ruby::Box.enabled?}:#{encoded}:#{val}:#{lazy}"
     RUBY
 
     out_dir = File.join(@tmp, "box_out")
@@ -166,26 +173,29 @@ class TestRuby4Packaging < Minitest::Test
       env: { "RUBY_BOX" => "1" }
     )
     assert status.success?, "RUBY_BOX build failed:\n#{build_out}"
+    refute_match(/Attempting to trigger autoload of Gem::SpecFetcher/, build_out)
+    assert_match(/Attempting to trigger autoload of BoxedHelper::Lazy/, build_out)
 
     launcher = Gem.win_platform? ? File.join(out_dir, "main.bat") : File.join(out_dir, "main.sh")
     assert File.file?(launcher), "launcher missing: #{launcher}"
     assert_match(/RUBY_BOX/, File.read(launcher), "launcher did not export RUBY_BOX=1")
 
     # Launch WITHOUT RUBY_BOX in caller's environment: the packaged app must
-    # enable Ruby::Box itself and resolve both base64 and lib/boxed_helper.rb.
+    # enable Ruby::Box itself and resolve base64, lib/boxed_helper.rb, and the
+    # autoloaded lib/boxed_lazy.rb.
     run_out, run_status =
       if Gem.win_platform?
         Bundler.with_original_env do
           Open3.capture2e(
-            { "PATH" => "C:\\Windows\\system32;C:\\Windows", "RUBY_BOX" => nil },
+            { "PATH" => "C:\\Windows\\system32;C:\\Windows", "RUBY_BOX" => nil, "OCRAN_BOX_RUNTIME" => "1" },
             "cmd", "/c", File.basename(launcher),
             chdir: out_dir
           )
         end
       else
-        Open3.capture2e("env", "-i", "PATH=/usr/bin:/bin", "HOME=#{@tmp}", launcher)
+        Open3.capture2e("env", "-i", "PATH=/usr/bin:/bin", "HOME=#{@tmp}", "OCRAN_BOX_RUNTIME=1", launcher)
       end
     assert run_status.success?, "packaged Ruby::Box app failed:\n#{run_out}"
-    assert_includes run_out, "BOX_OK:true:Ym94:FROM_BOX"
+    assert_includes run_out, "BOX_OK:true:Ym94:FROM_BOX:FROM_LAZY"
   end
 end

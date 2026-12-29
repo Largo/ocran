@@ -569,7 +569,11 @@ module Ocran
           features.none? { |f| f == openssl_so }
         say "Auto-loading openssl (net/http loaded but openssl not yet required)"
         before = $LOADED_FEATURES.dup
-        require "openssl"
+        begin
+          require "openssl"
+        rescue LoadError => e
+          warning "Could not auto-load openssl (#{e.message})"
+        end
         ($LOADED_FEATURES - before).each do |f|
           path = Pathname(f).cleanpath
           features << path if path.absolute?
