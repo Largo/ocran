@@ -150,4 +150,22 @@ class TestOption < Minitest::Test
     Dir.mkdir("rt")
     assert_nil parse("app.rb", "--static-runtime", "rt").prebuilt_stub
   end
+
+  def test_source_files_canonicalize_symlinked_parent_directories
+    skip "creating symlinks needs privileges on Windows" if Gem.win_platform?
+
+    FileUtils.mkdir_p("real/app/assets")
+    File.write("real/app/cli.rb", "puts 'ok'\n")
+    File.write("real/app/assets/data.txt", "hello")
+    File.symlink("data.txt", "real/app/assets/link.txt")
+    File.symlink("real", "alias")
+
+    option = parse("alias/app/cli.rb", "alias/app/assets")
+    real_app = File.realpath("real/app")
+    assert_equal File.join(real_app, "cli.rb"), option.script.to_s
+    # Directory symlink ancestor is resolved, while symlinks inside the
+    # directory keep their own entry path instead of being dereferenced.
+    assert_includes option.source_files.map(&:to_s), File.join(real_app, "assets", "data.txt")
+    assert_includes option.source_files.map(&:to_s), File.join(real_app, "assets", "link.txt")
+  end
 end

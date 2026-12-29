@@ -26,6 +26,7 @@ module Ocran
         :cosmo_cc => nil,
         :cosmo_ruby => nil,
         :cosmo_zip? => false,
+        :dry_run? => false,
         :enable_compression? => true,
         :enable_debug_extract? => false,
         :enable_debug_mode? => false,
@@ -79,6 +80,8 @@ Ocran options:
 --quiet            Suppress output while building executable.
 --verbose          Show extra output while building executable.
 --version          Display version number and exit.
+--config <file>    Load options from a YAML configuration file (CLI flags override).
+--dry-run          Run dependency detection and print a size breakdown without writing output.
 
 Packaging options:
 
@@ -262,6 +265,151 @@ EOF
       load File.expand_path("cosmo_toolchain.rb", __dir__) unless defined? CosmoToolchain
     end
 
+    def load_config_file
+      load File.expand_path("config_file.rb", __dir__) unless defined? ConfigFile
+    end
+
+    # Option arities for the --config pre-scan so option values (such as
+    # `--set-version-string Comments --config`) are never misread as switches.
+    ONE_ARG_OPTIONS = %w[
+      --output --output-dir --output-zip --bundle-id --dll --icon
+      --set-file-version --file-version --set-product-version --product-version
+      --set-requested-execution-level --uac-level --application-manifest --manifest
+      --rubyopt --cosmo --cosmo-toolchain --cosmo-ruby --spinel-opt
+      --roundhouse-opt --wasm-ruby --wasm-opt --static-runtime --runtime-dll
+      --gemfile --innosetup
+    ].freeze
+    TWO_ARG_OPTIONS = %w[
+      --set-version-string --version-string
+      --set-resource-string --resource-string
+    ].freeze
+
+    # Mutually exclusive option groups: when a CLI argument selects one option
+    # from a group, conflicting defaults from --config are stripped before
+    # merging (while conflicting options both given on the CLI still raise).
+    EXCLUSIVE_GROUPS = [
+      %w[--output-dir --output-zip],
+      %w[--windows --console],
+      %w[--chdir-first --chdir-exe-dir],
+      %w[--quiet --verbose],
+    ].freeze
+
+    # Single-value options (grouped with their aliases): when overridden on
+    # the CLI, any earlier value from --config is dropped before Option#parse
+    # validates paths/files (e.g. a missing default --icon or --gemfile).
+    SCALAR_OVERRIDE_GROUPS = [
+      %w[--output],
+      %w[--output-dir],
+      %w[--output-zip],
+      %w[--bundle-id],
+      %w[--icon],
+      %w[--set-file-version --file-version],
+      %w[--set-product-version --product-version],
+      %w[--set-requested-execution-level --uac-level],
+      %w[--application-manifest --manifest],
+      %w[--rubyopt],
+      %w[--cosmo --cosmo-toolchain],
+      %w[--cosmo-ruby],
+      %w[--wasm-ruby],
+      %w[--static-runtime],
+      %w[--gemfile],
+      %w[--innosetup],
+    ].freeze
+
+    def option_arity(arg)
+      return 2 if TWO_ARG_OPTIONS.include?(arg)
+      return 1 if ONE_ARG_OPTIONS.include?(arg)
+
+      0
+    end
+    private :option_arity
+
+    def strip_overridden_config_args(cfg_args, cli_args)
+      cli_flags = []
+      i = 0
+      while i < cli_args.size
+        arg = cli_args[i]
+        cli_flags << arg
+        i += 1 + option_arity(arg)
+      end
+
+      drop = {}
+      EXCLUSIVE_GROUPS.each do |group|
+        present = group & cli_flags
+        next if present.empty?
+
+        (group - present).each { |other| drop[other] = true }
+      end
+      SCALAR_OVERRIDE_GROUPS.each do |group|
+        next if (group & cli_flags).empty?
+
+        group.each { |flag| drop[flag] = true }
+      end
+      return cfg_args if drop.empty?
+
+      filtered = []
+      i = 0
+      while i < cfg_args.size
+        arg = cfg_args[i]
+        arity = option_arity(arg)
+        if drop[arg]
+          i += 1 + arity
+        else
+          filtered.concat(cfg_args[i, 1 + arity])
+          i += 1 + arity
+        end
+      end
+      filtered
+    end
+    private :strip_overridden_config_args
+
+    # Extracts any --config <file> flags (before `--`) and prepends the
+    # expanded arguments ahead of the remaining CLI arguments so explicit CLI
+    # options always override config file defaults.
+    def expand_config_args(argv)
+      config_paths = []
+      cli_args = []
+      cli_passthrough = nil
+
+      i = 0
+      while i < argv.size
+        arg = argv[i]
+        if arg == "--"
+          cli_passthrough = argv[(i + 1)..]
+          break
+        elsif arg == "--config"
+          path = argv[i + 1]
+          raise "--config requires an argument" if path.nil? || path.empty?
+          config_paths << path
+          i += 2
+        else
+          arity = option_arity(arg)
+          cli_args.concat(argv[i, 1 + arity])
+          i += 1 + arity
+        end
+      end
+
+      return argv if config_paths.empty?
+
+      load_config_file
+      cfg_args = []
+      cfg_passthrough = nil
+      config_paths.each do |path|
+        args, passthrough = ConfigFile.to_argv_and_passthrough(path)
+        cfg_args.concat(args)
+        cfg_passthrough = passthrough unless passthrough.nil?
+      end
+
+      merged = strip_overridden_config_args(cfg_args, cli_args) + cli_args
+      passthrough = cli_passthrough || cfg_passthrough
+      if passthrough
+        merged << "--"
+        merged.concat(passthrough)
+      end
+      merged
+    end
+    private :expand_config_args
+
     # The --gem-<group> options GemSpecQueryable.gem_inclusion_set knows,
     # and the file sets among them that --no-gem-<set> can take away.
     GEM_GROUPS = %i[minimal guess all full spec scripts files extras].freeze
@@ -289,8 +437,11 @@ EOF
     private :whole_gems?
 
     def parse(argv)
+      argv = expand_config_args(argv)
       while (arg = argv.shift)
         case arg
+        when "--dry-run"
+          @options[:dry_run?] = true
         when /\A--(no-)?lzma\z/
           @options[:enable_compression?] = !$1
         when "--no-dep-run"
@@ -440,6 +591,7 @@ EOF
       end
 
       if roundhouse?
+        raise "--dry-run cannot be used with --roundhouse" if dry_run?
         # A Rails application directory rather than a script: none of the
         # packaging below applies, and the application is not loaded.
         parse_roundhouse
@@ -456,10 +608,25 @@ EOF
         expanded.each do |f|
           if File.directory?(f)
             raise "#{f} is empty!" if Dir.empty?(f)
+            # Canonicalize the root directory (e.g. /var -> /private/var on
+            # macOS) so user-supplied paths share a common prefix with the
+            # realpaths Ruby's require_relative records in $LOADED_FEATURES,
+            # without dereferencing symlinks inside the directory.
+            dir = begin
+              Pathname.new(f).realpath
+            rescue SystemCallError
+              Pathname.new(f).expand_path
+            end
             # If a directory is passed, we want all files under that directory
-            @options[:source_files] += Pathname.new(f).find.reject(&:directory?).map(&:expand_path)
+            @options[:source_files] += dir.find.reject(&:directory?)
           else
-            @options[:source_files] << Pathname.new(f).expand_path
+            path = Pathname.new(f).expand_path
+            canonical = begin
+              path.dirname.realpath / path.basename
+            rescue SystemCallError
+              path
+            end
+            @options[:source_files] << canonical
           end
         end
       end
@@ -469,10 +636,12 @@ EOF
       @options[:script] = source_files.first
 
       if wasm_runtime
+        raise "--dry-run cannot be used with --wasm" if dry_run?
         parse_wasm
       end
 
       if spinel?
+        raise "--dry-run cannot be used with --spinel" if dry_run?
         reject_with_native_compilation("--spinel", output_dir: "--output-dir")
         # Spinel compiles the source; it never needs the program to run, and
         # running it would only pull OCRAN's dependency detection in.
@@ -610,6 +779,12 @@ EOF
         raise "#{static_runtime} is not a directory" unless static_runtime.directory?
       end
       raise "--runtime-dll needs --static-runtime" if runtime_dlls.any? && !static_runtime
+
+      if dry_run?
+        %w[--spinel --roundhouse --wasm --static-runtime].zip([spinel?, roundhouse?, wasm_runtime, static_runtime]).each do |name, given|
+          raise "--dry-run cannot be used with #{name}" if given
+        end
+      end
     end
 
     # --static-runtime produces one executable from a prebuilt runtime, so neither
@@ -624,6 +799,7 @@ EOF
         "--spinel/--roundhouse" => spinel? || roundhouse?,
         "--wasm" => wasm_runtime,
         "--debug-extract" => enable_debug_extract?,
+        "--dry-run" => dry_run?,
       }
       conflicts.each do |name, given|
         raise "#{name} cannot be used with --static-runtime" if given
@@ -759,6 +935,8 @@ EOF
     # cosmopolitan Ruby payload (--cosmo-ruby, whose toolchain is inferred),
     # or both.
     def cosmo? = !!(cosmo_cc || cosmo_ruby)
+
+    def dry_run? = @options[__method__]
 
     def enable_compression? = @options[__method__]
 
@@ -897,7 +1075,7 @@ EOF
     # mode use no stub, --cosmo compiles its own, and installer, directory
     # and zip output only need one for the wrapper executable.
     def prebuilt_stub
-      return nil if spinel? || roundhouse? || wasm_runtime || static_runtime? || cosmo_zip? || cosmo_cc
+      return nil if dry_run? || spinel? || roundhouse? || wasm_runtime || static_runtime? || cosmo_zip? || cosmo_cc
       return nil if (inno_setup_script || output_dir || output_zip) && !wrapper_exe?
 
       name = if !Gem.win_platform? then "stub"

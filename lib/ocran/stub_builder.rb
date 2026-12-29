@@ -52,23 +52,35 @@ module Ocran
     # security directory even when there is no actual digital signature
     def self.clear_invalid_security_entry(file_path)
       data = File.binread(file_path)
-      return unless data.size > 64 # Minimum PE header size
+      return unless data.bytesize >= 64 && data.byteslice(0, 2) == "MZ"
 
       # Read DOS header to find PE header offset
-      e_lfanew_offset = 60
-      pe_offset = data[e_lfanew_offset, 4].unpack1("L")
-      return if pe_offset + 160 > data.size # Not enough room for headers
+      pe_offset = data.byteslice(60, 4).unpack1("V")
+      optional_offset = pe_offset + 24
+      return if optional_offset + 2 > data.bytesize
+      return unless data.byteslice(pe_offset, 4) == "PE\0\0"
 
-      # Calculate security directory offset
-      # PE signature (4) + FILE_HEADER (20) + partial OPTIONAL_HEADER to DataDirectory
-      security_entry_offset = pe_offset + 4 + 20 + 128
+      # PE32 (0x10b): DataDirectory at +96, NumberOfRvaAndSizes at +92
+      # PE32+ (0x20b): DataDirectory at +112, NumberOfRvaAndSizes at +108
+      data_dir_rel, dir_count_rel =
+        case data.byteslice(optional_offset, 2).unpack1("v")
+        when 0x10b then [96, 92]
+        when 0x20b then [112, 108]
+        else return
+        end
 
-      # Read security directory entry (VirtualAddress and Size)
-      sec_addr = data[security_entry_offset, 4].unpack1("L")
-      sec_size = data[security_entry_offset + 4, 4].unpack1("L")
+      # IMAGE_DIRECTORY_ENTRY_SECURITY is index 4 (4 * 8 = 32 bytes into DataDirectory)
+      security_entry_offset = optional_offset + data_dir_rel + 32
+      return if security_entry_offset + 8 > data.bytesize
 
-      # Check if security entry is invalid (points beyond file or size is 0)
-      if sec_size != 0 && (sec_addr == 0 || sec_addr >= data.size || sec_addr + sec_size > data.size)
+      dir_count = data.byteslice(optional_offset + dir_count_rel, 4).unpack1("V")
+      return unless dir_count > 4
+
+      # Read security directory entry (VirtualAddress/file offset and Size)
+      sec_addr, sec_size = data.byteslice(security_entry_offset, 8).unpack("VV")
+
+      # Check if security entry is invalid (points beyond file or overflows)
+      if sec_size != 0 && (sec_addr == 0 || sec_addr >= data.bytesize || sec_size > data.bytesize - sec_addr)
         # Clear the invalid security entry
         data[security_entry_offset, 8] = "\x00" * 8
         File.binwrite(file_path, data)
@@ -133,7 +145,7 @@ module Ocran
 
       output_dir = File.dirname(path)
       FileUtils.mkdir_p(output_dir) unless Dir.exist?(output_dir)
-      stub_tmp = File.join(output_dir, ".ocran_stub_#{$$}_#{Time.now.to_i}")
+      stub_tmp = File.join(output_dir, ".ocran_stub_#{$$}_#{Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)}")
       stub_src = if stub_path
                    stub_path
                  elsif gui_mode && WINDOWS
@@ -178,13 +190,18 @@ module Ocran
           @of = of
           @opcode_offset = @of.size
 
-          write_header(debug_mode, debug_extract, chdir_before, enable_compression, run_in_exe_dir, chdir_to_exe_dir)
+          actually_compressed = !!(enable_compression && LZMA_CMD)
+          if enable_compression && !LZMA_CMD
+            STDERR.puts "WARNING: No LZMA compressor (lzma/xz) found; building uncompressed executable."
+          end
+
+          write_header(debug_mode, debug_extract, chdir_before, actually_compressed, run_in_exe_dir, chdir_to_exe_dir)
 
           b = proc {
             yield(self)
           }
 
-          if enable_compression && LZMA_CMD
+          if actually_compressed
             compress(&b)
           else
             b.yield
@@ -273,6 +290,10 @@ module Ocran
         writer.value
       ensure
         @of = _of
+      end
+
+      unless $?.success?
+        raise "LZMA compressor failed (exit status #{$?.exitstatus.inspect})"
       end
 
       # Calculate the position to write the LZMA decompressed size (64-bit unsigned integer)

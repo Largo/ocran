@@ -58,7 +58,14 @@ module Ocran
     class IconFile < IconHeader
       def initialize(icon_filename)
         @data = File.binread(icon_filename)
+        if @data.bytesize < IconHeader.size
+          raise "Icon file too small for ICO header"
+        end
         super(Fiddle::Pointer.to_ptr(@data))
+
+        unless self.Reserved == 0 && self.ResourceType == 1 && self.ImageCount > 0
+          raise "Invalid icon file header"
+        end
 
         entries_end = IconHeader.size + self.ImageCount * IconDirectoryEntry.size
         if entries_end > @data.bytesize
@@ -141,15 +148,22 @@ module Ocran
       end
 
       def update_resource(executable_filename)
-        handle = BeginUpdateResourceW(executable_filename.encode("UTF-16LE"), 0)
+        path = File.expand_path(executable_filename).encode("UTF-16LE").b + "\x00\x00".b
+        handle = BeginUpdateResourceW(path, 0)
         if handle == Fiddle::NULL
           raise "Failed to BeginUpdateResourceW(#{GetLastError()})"
         end
 
-        yield(handle)
+        committed = false
+        begin
+          yield(handle)
 
-        if EndUpdateResourceW(handle, 0) == 0
-          raise "Failed to EndUpdateResourceW(#{GetLastError()})"
+          if EndUpdateResourceW(handle, 0) == 0
+            raise "Failed to EndUpdateResourceW(#{GetLastError()})"
+          end
+          committed = true
+        ensure
+          EndUpdateResourceW(handle, 1) unless committed
         end
       end
     end

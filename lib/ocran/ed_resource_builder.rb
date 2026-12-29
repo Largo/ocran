@@ -129,9 +129,15 @@ module Ocran
         [wlength, value_len, wtype].pack("vvv") + body
       end
 
-      # Split "X.Y.Z.W" into four integers, padding/truncating to 4.
+      # Split "X.Y.Z.W" into four 16-bit unsigned integers, padding/truncating to 4.
       def quad(ver)
-        parts = ver.to_s.split(".").map(&:to_i)
+        parts = ver.to_s.split(".").map do |part|
+          n = part.to_i
+          unless n.between?(0, 0xFFFF)
+            raise ArgumentError, "Version component #{part.inspect} out of range (0..65535) in #{ver.inspect}"
+          end
+          n
+        end
         parts.fill(0, parts.size...4)[0, 4]
       end
 

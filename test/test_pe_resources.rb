@@ -94,4 +94,17 @@ class TestPeResources < Minitest::Test
   def test_rejects_what_is_not_an_icon
     assert_raises(RuntimeError) { Ocran::PeResources.new(minimal_pe).set_icon("PNG....") }
   end
+
+  def test_rejects_unknown_optional_header_magic
+    bad = minimal_pe
+    bad[0x40 + 24, 2] = [0x9999].pack("v")
+    error = assert_raises(RuntimeError) { Ocran::PeResources.new(bad) }
+    assert_match(/unsupported PE optional header magic/, error.message)
+  end
+
+  def test_rejects_version_component_overflow
+    assert_raises(ArgumentError) do
+      Ocran::EdResource::Build.fixed_file_info("1.70000.0.0", "1.0.0.0")
+    end
+  end
 end

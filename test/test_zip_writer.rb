@@ -94,4 +94,46 @@ class TestZipWriter < Minitest::Test
       assert_match(/ZIP64/, error.message)
     end
   end
+
+  def test_duplicate_entry_names_in_single_append_are_refused
+    with_archive(archive("MZ")) do |path|
+      error = assert_raises(RuntimeError) do
+        Ocran::ZipWriter.append(path, [entry("dup.rb", "a"), entry("dup.rb", "b")])
+      end
+      assert_match(/duplicate entry name/, error.message)
+    end
+  end
+
+  def test_eocd_signature_inside_comment_does_not_break_read_eocd
+    comment = "note PK\x05\x06 end".b
+    bytes = "MZ".b + ["PK\x05\x06".b, 0, 0, 0, 0, 0, 2, comment.bytesize].pack("a4vvvvVVv") + comment
+    with_archive(bytes) do |path|
+      assert_operator Ocran::ZipWriter.append(path, [entry("ok.rb")]), :>, 0
+    end
+  end
+
+  def test_fake_eocd_with_zero_cd_offset_in_comment_is_ignored
+    prefix = "MZPREFIX".b
+    fake_eocd = ["PK\x05\x06".b, 0, 0, 0, 0, 0, 0, 4].pack("a4vvvvVVv") + "PK\x05\x06".b
+    real_eocd = ["PK\x05\x06".b, 0, 0, 0, 0, 0, prefix.bytesize, fake_eocd.bytesize].pack("a4vvvvVVv")
+    with_archive(prefix + real_eocd + fake_eocd) do |path|
+      Ocran::ZipWriter.append(path, [entry("ok.rb", "hello")])
+      assert File.binread(path).start_with?(prefix), "executable prefix must remain intact"
+    end
+  end
+
+  def test_create_writes_symlinks_stored_uncompressed
+    Dir.mktmpdir do |dir|
+      zip = File.join(dir, "out.zip")
+      link = Ocran::ZipWriter::Entry.new(name: "bin/libruby.so", data: "libruby.so.4.0", symlink: true)
+      Ocran::ZipWriter.create(zip, [link])
+
+      File.open(zip, "rb") do |io|
+        eocd = Ocran::ZipWriter.read_eocd(io, zip)
+        central = Ocran::ZipWriter.read_central_directory(io, eocd)
+        names = Ocran::ZipWriter.central_directory_names(central)
+        assert names.key?("bin/libruby.so")
+      end
+    end
+  end
 end

@@ -492,7 +492,7 @@ module Ocran
               const module = await WebAssembly.compileStreaming(fetch("app.wasm"));
               const { vm } = await DefaultRubyVM(module);
               ocranStarted();
-              await vm.evalAsync(#{ruby.to_json});
+              await vm.evalAsync(#{ruby.to_json.gsub("<", "\\u003c")});
             } catch (error) {
               ocranFailed(error);
             }
@@ -502,8 +502,9 @@ module Ocran
     end
 
     def picoruby_html
+      escaped_src = script_name.gsub("&", "&amp;").gsub('"', "&quot;").gsub("<", "&lt;").gsub(">", "&gt;")
       page(<<~JS, newline: true)
-        <script type="text/ruby" src="#{script_name}"></script>
+        <script type="text/ruby" src="#{escaped_src}"></script>
         <script src="init.iife.js"></script>
         <script>
           const ocranWait = setInterval(() => {

@@ -113,7 +113,13 @@ module Ocran
       count = @bytes.unpack1("v", offset: @pe + 6)
       size_of_optional = @bytes.unpack1("v", offset: @pe + 20)
       @optional = @pe + 24
-      pe32_plus = @bytes.unpack1("v", offset: @optional) == 0x20b
+      magic = @bytes.unpack1("v", offset: @optional)
+      pe32_plus =
+        case magic
+        when 0x10b then false
+        when 0x20b then true
+        else raise "unsupported PE optional header magic 0x#{magic.to_s(16)}"
+        end
       @section_align, @file_align = @bytes.unpack("VV", offset: @optional + 32)
       @size_of_headers = @bytes.unpack1("V", offset: @optional + 60)
       @data_dirs = @optional + (pe32_plus ? 112 : 96)
@@ -141,6 +147,8 @@ module Ocran
     end
 
     def read_directory(offset, depth)
+      raise "corrupt PE resource directory (too deep)" if depth <= 0
+
       at = @root + offset
       named, ids = @bytes.unpack("vv", offset: at + 12)
       (0...(named + ids)).to_h do |i|
@@ -174,7 +182,7 @@ module Ocran
         end
         dir
       end
-      root = collect.(@tree, 0)
+      collect.(@tree, 0)
 
       offset = 0
       levels.each { |d| d[:offset] = offset; offset += 16 + d[:entries].size * 8 }

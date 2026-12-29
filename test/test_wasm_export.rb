@@ -178,10 +178,12 @@ class TestWasmExport < Minitest::Test
   def cache_ruby_wasm
     version = RUBY_VERSION.split(".").first(2).join(".")
     version = "4.0" unless %w[4.0 3.4 3.3 3.2].include?(version)
-    ruby_wasm = begin
-      Gem::Specification.find_by_name("ruby_wasm").version.to_s
-    rescue Gem::LoadError, Gem::Exception
-      "2.10.1"
+    # Query outside Bundler so `bundle exec` sees a `ruby_wasm` gem installed
+    # separately (as in CI), matching the `Bundler.with_original_env` child in
+    # #ocran.
+    ruby_wasm = Bundler.with_original_env do
+      out, status = Open3.capture2e(RbConfig.ruby, "-e", 'print Gem::Specification.find_by_name("ruby_wasm").version')
+      status.success? ? out.strip : "2.10.1"
     end
     cache_npm("@ruby/#{version}-wasm-wasi", ruby_wasm, "dist/ruby+stdlib.wasm" => "prebuilt ruby")
     cache_npm("@ruby/wasm-wasi", ruby_wasm, "dist/browser.umd.js" => "// umd")

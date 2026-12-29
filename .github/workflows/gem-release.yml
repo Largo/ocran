@@ -34,7 +34,7 @@ jobs:
         include:
           - os: windows-latest   # x64-mingw-ucrt
           - os: ubuntu-latest    # x86_64-linux
-          - os: macos-14     # arm64-darwin  (Apple Silicon)
+          - os: macos-latest     # arm64-darwin  (Apple Silicon)
           - os: macos-15-intel         # x86_64-darwin (Intel)
 
     runs-on: ${{ matrix.os }}
@@ -64,6 +64,9 @@ jobs:
           open -a XQuartz
 
       - name: Build stubs and run tests
+        env:
+          # Preserve macOS 14 compatibility for released arm64 stubs when built on newer macos-latest runners.
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
           bundle exec rake build
           bundle exec rake test

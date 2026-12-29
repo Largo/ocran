@@ -1,0 +1,309 @@
+name: Verify OCRAN End-to-End
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Fast unit tests + C stub compiled with AddressSanitizer & UBSan.
+  unit-and-c-sanitizer:
+    runs-on: ubuntu-24.04
+    env:
+      BUNDLE_WITHOUT: gui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y xz-utils gcc make
+
+      - name: Build C stub with ASan + UBSan and run smoke test
+        shell: bash
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          make -C src clean
+          make -C src CFLAGS="-O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -DWITH_LZMA -Ilzma" \
+                      LDFLAGS="-fsanitize=address,undefined"
+          cp src/stub share/ocran/stub
+          chmod +x share/ocran/stub
+
+          tmpdir="$(mktemp -d)"
+          cat > "$tmpdir/hello.rb" <<'RUBY'
+          require "zlib"
+          puts "ASAN_OK:#{Zlib.crc32("ocran")}:#{ARGV.join(",")}"
+          RUBY
+
+          ruby -Ilib exe/ocran "$tmpdir/hello.rb" --output "$tmpdir/hello_bin"
+          out="$("$tmpdir/hello_bin" arg1 arg2)"
+          echo "Output: $out"
+          test "$out" = "ASAN_OK:1967842795:arg1,arg2"
+          rm -rf "$tmpdir"
+
+      - name: Rebuild standard C stub and run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          make -C src clean
+          bundle exec rake build
+          for t in \
+            test/test_stub_builder.rb \
+            test/test_dir_builder.rb \
+            test/test_zip_writer.rb \
+            test/test_pe_resources.rb \
+            test/test_pe_imports.rb \
+            test/test_static_runtime_builder.rb \
+            test/test_option.rb \
+            test/test_config_file.rb \
+            test/test_dry_run_builder.rb \
+            test/test_file_path_set.rb \
+            test/test_launch_scripts.rb \
+            test/test_rubyopt_processor.rb \
+            test/test_env_hook.rb \
+            test/test_info_plist.rb \
+            test/test_inno_setup_script_builder.rb; do
+            echo "=== Running $t ==="
+            bundle exec ruby -Ilib:test "$t"
+          done
+
+  # Cross-platform end-to-end verification: builds real executables and runs
+  # them in clean environments without Ruby on PATH (or inside a bare Docker
+  # container on Linux) to prove OCRAN works end-to-end.
+  verify-e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            ruby: '3.3'
+            label: linux-x86_64-ruby3.3
+          - os: ubuntu-24.04
+            ruby: '3.4'
+            label: linux-x86_64-ruby3.4
+          - os: ubuntu-24.04
+            ruby: '4.0'
+            label: linux-x86_64-ruby4.0
+          - os: ubuntu-24.04-arm
+            ruby: '4.0'
+            label: linux-arm64-ruby4.0
+          - os: macos-15-intel
+            ruby: '4.0'
+            label: macos-x64-ruby4.0
+          - os: windows-latest
+            ruby: '3.4'
+            label: windows-x64-ruby3.4
+          - os: windows-latest
+            ruby: '4.0'
+            label: windows-x64-ruby4.0
+    runs-on: ${{ matrix.os }}
+    env:
+      BUNDLE_WITHOUT: gui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        with:
+          ruby-version: ${{ matrix.ruby }}
+
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xz-utils gcc make
+
+      - name: Install build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: command -v xz || brew install xz
+
+      - name: Build C stub
+        run: rake build
+
+      - name: Verify packaging & clean-room execution (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "$work/app/lib"
+
+          cat > "$work/app/lib/helper.rb" <<'RUBY'
+          require "json"
+          require "zlib"
+          module Helper
+            def self.payload(args)
+              JSON.generate({
+                "ok" => true,
+                "crc" => Zlib.crc32("ocran-verify"),
+                "args" => args,
+                "has_exe_env" => !ENV["OCRAN_EXECUTABLE"].to_s.empty?
+              })
+            end
+          end
+          RUBY
+
+          cat > "$work/app/cli.rb" <<'RUBY'
+          require_relative "lib/helper"
+          puts Helper.payload(ARGV)
+          exit 0
+          RUBY
+
+          cat > "$work/ocran.yml" <<EOF
+          script: $work/app/cli.rb
+          output: $work/out/cli_packed
+          EOF
+
+          # 1. Verify --config + --dry-run
+          dry_out="$(ruby -Ilib exe/ocran --config "$work/ocran.yml" --dry-run)"
+          echo "$dry_out"
+          echo "$dry_out" | grep -q "Dry-run summary"
+          test ! -e "$work/out/cli_packed"
+
+          # 2. Build self-extracting binary via --config
+          ruby -Ilib exe/ocran --config "$work/ocran.yml"
+          bin="$work/out/cli_packed"
+          test -x "$bin"
+          bin_size="$(wc -c < "$bin" | tr -d ' ')"
+
+          # 3. Run in a clean environment without Ruby
+          start_ns="$(ruby -e 'puts Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)')"
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            run_out="$(docker run --rm -e OCRAN_DEBUG=0 -v "$work/out:/mnt:ro" debian:stable-slim /mnt/cli_packed alpha beta)"
+          else
+            run_out="$(env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" "$bin" alpha beta)"
+          fi
+          end_ns="$(ruby -e 'puts Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)')"
+          elapsed_ms="$((end_ns - start_ns))"
+
+          echo "Clean-room output: $run_out"
+          expected='{"ok":true,"crc":711812184,"args":["alpha","beta"],"has_exe_env":true}'
+          test "$run_out" = "$expected"
+
+          # 4. Verify pure-Ruby --output-zip (no external zip command required)
+          ruby -Ilib exe/ocran "$work/app/cli.rb" --output-zip "$work/out/cli_dir.zip" --no-wrapper-exe
+          mkdir -p "$work/unzipped"
+          unzip -q "$work/out/cli_dir.zip" -d "$work/unzipped"
+          zip_out="$(env -i PATH=/usr/bin:/bin HOME="$HOME" "$work/unzipped/cli.sh" alpha beta)"
+          echo "Zip launch output: $zip_out"
+          test "$zip_out" = '{"ok":true,"crc":711812184,"args":["alpha","beta"],"has_exe_env":false}'
+
+          # 5. Verify --macosx-bundle on macOS
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            ruby -Ilib exe/ocran "$work/app/cli.rb" --macosx-bundle --output "$work/out/DemoApp" --bundle-id com.example.demo
+            test -f "$work/out/DemoApp.app/Contents/Info.plist"
+            app_out="$(env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" "$work/out/DemoApp.app/Contents/MacOS/DemoApp" alpha beta)"
+            test "$app_out" = "$expected"
+          fi
+
+          {
+            echo "### ${{ matrix.label }}"
+            echo '| Check | Result |'
+            echo '| :--- | :--- |'
+            echo '| `--config` + `--dry-run` | PASS |'
+            echo "| Standalone binary size | ${bin_size} bytes |"
+            echo "| Clean-room execution | PASS (${elapsed_ms} ms) |"
+            echo '| Pure-Ruby `--output-zip` | PASS |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          rm -rf "$work"
+
+      - name: Verify packaging & clean-room execution (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP "ocran-verify-$([guid]::NewGuid().ToString('N'))"
+          New-Item -ItemType Directory -Force -Path "$work\app\lib" | Out-Null
+
+          @'
+          require "json"
+          require "zlib"
+          module Helper
+            def self.payload(args)
+              JSON.generate({
+                "ok" => true,
+                "crc" => Zlib.crc32("ocran-verify"),
+                "args" => args,
+                "has_exe_env" => !ENV["OCRAN_EXECUTABLE"].to_s.empty?
+              })
+            end
+          end
+          '@ | Set-Content -Encoding UTF8 "$work\app\lib\helper.rb"
+
+          @'
+          require_relative "lib/helper"
+          puts Helper.payload(ARGV)
+          exit 0
+          '@ | Set-Content -Encoding UTF8 "$work\app\cli.rb"
+
+          @"
+          script: $($work -replace '\\','/')/app/cli.rb
+          output: $($work -replace '\\','/')/out/cli_packed.exe
+          version_strings:
+            CompanyName: "OCRAN Verify"
+            ProductName: "Verify CLI"
+          file_version: "1.2.3.4"
+          "@ | Set-Content -Encoding UTF8 "$work\ocran.yml"
+
+          # 1. Verify --config + --dry-run
+          $dryOut = (& ruby -Ilib exe/ocran --config "$work\ocran.yml" --dry-run) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "ocran --dry-run failed (exit $LASTEXITCODE)" }
+          Write-Host $dryOut
+          if ($dryOut -notmatch "Dry-run summary") { throw "dry-run summary missing" }
+          if (Test-Path "$work\out\cli_packed.exe") { throw "dry-run unexpectedly created exe" }
+
+          # 2. Build standalone .exe via --config (including PE version resources)
+          & ruby -Ilib exe/ocran --config "$work\ocran.yml"
+          if ($LASTEXITCODE -ne 0) { throw "ocran build failed" }
+          $bin = "$work\out\cli_packed.exe"
+          $binSize = (Get-Item $bin).Length
+
+          # 3. Run with minimal PATH (no Ruby on PATH)
+          $savedPath = $env:PATH
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          try {
+            $env:PATH = "C:\Windows\system32;C:\Windows"
+            $runOut = (& $bin alpha beta).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "packed exe exited with $LASTEXITCODE" }
+          } finally {
+            $env:PATH = $savedPath
+          }
+          $sw.Stop()
+
+          Write-Host "Clean-room output: $runOut"
+          $expected = '{"ok":true,"crc":711812184,"args":["alpha","beta"],"has_exe_env":true}'
+          if ($runOut -ne $expected) { throw "Unexpected output: $runOut" }
+
+          # 4. Verify pure-Ruby --output-zip with both PowerShell 7 and Windows PowerShell 5.1
+          & ruby -Ilib exe/ocran "$work\app\cli.rb" --output-zip "$work\out\cli_dir.zip" --no-wrapper-exe
+          if ($LASTEXITCODE -ne 0) { throw "ocran --output-zip failed" }
+          Expand-Archive -Path "$work\out\cli_dir.zip" -DestinationPath "$work\unzipped"
+          $zipOut = (& "$work\unzipped\cli.bat" alpha beta).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "cli.bat exited with $LASTEXITCODE" }
+          Write-Host "Zip launch output (pwsh): $zipOut"
+          if ($zipOut -ne '{"ok":true,"crc":711812184,"args":["alpha","beta"],"has_exe_env":false}') {
+            throw "Unexpected zip launch output: $zipOut"
+          }
+          & powershell -NoProfile -Command "`$ErrorActionPreference = 'Stop'; Expand-Archive -Path '$work\out\cli_dir.zip' -DestinationPath '$work\unzipped-ps5' -Force"
+          if ($LASTEXITCODE -ne 0) { throw "Windows PowerShell 5.1 Expand-Archive failed" }
+          if (-not (Test-Path "$work\unzipped-ps5\cli.bat")) { throw "cli.bat missing after PowerShell 5.1 Expand-Archive" }
+
+          @"
+          ### ${{ matrix.label }}
+          | Check | Result |
+          | :--- | :--- |
+          | ``--config`` + ``--dry-run`` | PASS |
+          | Standalone ``.exe`` size | $binSize bytes |
+          | Clean-room execution | PASS ($($sw.ElapsedMilliseconds) ms) |
+          | Pure-Ruby ``--output-zip`` | PASS |
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
+
+          Remove-Item -Recurse -Force $work

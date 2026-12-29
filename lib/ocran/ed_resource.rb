@@ -102,10 +102,16 @@ module Ocran
           raise "Failed to BeginUpdateResourceW(#{GetLastError()})"
         end
 
-        yield(handle)
+        committed = false
+        begin
+          yield(handle)
 
-        if EndUpdateResourceW(handle, 0) == 0
-          raise "Failed to EndUpdateResourceW(#{GetLastError()})"
+          if EndUpdateResourceW(handle, 0) == 0
+            raise "Failed to EndUpdateResourceW(#{GetLastError()})"
+          end
+          committed = true
+        ensure
+          EndUpdateResourceW(handle, 1) unless committed
         end
       end
     end

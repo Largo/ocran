@@ -1643,15 +1643,20 @@ class TestOcran < Minitest::Test
 
       Dir.mktmpdir(".ocrantest-zip-") do |tmpdir|
         if Gem.win_platform?
+          # Use .NET ZipFile::ExtractToDirectory (2-arg overload) directly:
+          # Windows PowerShell 5.1 inherits PSModulePath from PowerShell 7 on
+          # GitHub Actions runners and loads Microsoft.PowerShell.Archive 1.2.5,
+          # whose Expand-Archive -Force calls the .NET Core-only 3-arg overload.
           assert_system("powershell", "-NoProfile", "-Command",
-                        "Expand-Archive -Path '#{zip_path}' -DestinationPath '#{tmpdir}' -Force")
+                        "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('#{zip_path}', '#{tmpdir}')")
           launch_script = File.join(tmpdir, "helloworld.bat")
         else
           assert_system("unzip", "-q", zip_path, "-d", tmpdir)
           launch_script = File.join(tmpdir, "helloworld.sh")
         end
 
-        assert File.exist?(launch_script), "Launch script missing from zip: #{launch_script}"
+        assert File.exist?(launch_script),
+               "Launch script missing from zip: #{launch_script} (extracted: #{Dir.children(tmpdir).inspect})"
         assert Dir.exist?(File.join(tmpdir, "bin")), "bin/ missing from zip"
         assert Dir.exist?(File.join(tmpdir, "src")), "src/ missing from zip"
 
@@ -2719,7 +2724,8 @@ class TestOcran < Minitest::Test
   # is included. The fixture exits immediately at runtime so we can verify a
   # clean exit without needing a display or user interaction.
   def test_glimmer_libui
-    skip "glimmer-dsl-libui gem not available" unless Gem::Specification.find_all_by_name("glimmer-dsl-libui").any? or ENV["GITHUB_ACTIONS"]
+    gui_excluded = ENV["BUNDLE_WITHOUT"]&.split(/[: ]/)&.include?("gui")
+    skip "glimmer-dsl-libui gem not available" unless Gem::Specification.find_all_by_name("glimmer-dsl-libui").any? || (ENV["GITHUB_ACTIONS"] && !gui_excluded)
     with_fixture "glimmer_libui" do
       assert_system("ruby", ocran, "glimmer_libui.rb", *DefaultArgs)
       assert File.exist?(exe_name("glimmer_libui"))

@@ -68,35 +68,52 @@ module Ocran
       @exec_args = [image.to_s, script.to_s, argv.map(&:to_s)]
     end
 
-    # PowerShell command for create_zip on Windows. The paths come in through
-    # the environment rather than being spliced into the command, so no
-    # character in them (a quote in a user name, brackets) can change its
-    # meaning; -LiteralPath keeps wildcards in the source path literal.
-    POWERSHELL_ZIP_COMMAND =
-      "$ErrorActionPreference = 'Stop'; " \
-      "Get-ChildItem -LiteralPath $env:OCRAN_ZIP_SOURCE -Force | " \
-      "Compress-Archive -DestinationPath $env:OCRAN_ZIP_DESTINATION"
-
     # Create a zip archive from a source directory, replacing any archive
     # already at +zip_path+.
-    # Uses the `zip` command on POSIX and PowerShell on Windows.
+    # Uses OCRAN's pure-Ruby ZipWriter so no external `zip` command or
+    # PowerShell is needed, POSIX symlinks (e.g. libruby.so aliases) are
+    # preserved as links, and entries are written in deterministic order.
     def self.create_zip(zip_path, source_dir)
+      require_relative "zip_writer"
+
       zip_path = File.expand_path(zip_path.to_s)
-      # Both tools add to an existing archive rather than replace it (zip
-      # keeps entries the new tree no longer has; Compress-Archive refuses
-      # without -Force), so start from nothing.
-      FileUtils.rm_f(zip_path)
-      if Gem.win_platform?
-        env = { "OCRAN_ZIP_SOURCE" => source_dir.to_s, "OCRAN_ZIP_DESTINATION" => zip_path }
-        system(env, "powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_ZIP_COMMAND,
-               exception: true)
-      else
-        # -y stores symlinks (the libruby.so aliases) as links; without it
-        # zip follows them and stores the library once per alias.
-        Dir.chdir(source_dir) do
-          system("zip", "-q", "-r", "-y", zip_path, ".", exception: true)
+      source_dir = File.expand_path(source_dir.to_s)
+      FileUtils.mkdir_p(File.dirname(zip_path))
+
+      entries = []
+      Dir.chdir(source_dir) do
+        paths = Dir.glob("**/*", File::FNM_DOTMATCH)
+                   .reject { |p| File.basename(p) == "." || File.basename(p) == ".." }
+                   .sort
+        paths.each do |rel|
+          full = File.join(source_dir, rel)
+          stat = File.lstat(full)
+          if stat.symlink?
+            entries << ZipWriter::Entry.new(
+              name: rel,
+              data: File.readlink(full),
+              mode: stat.mode & 0o777,
+              mtime: stat.mtime,
+              symlink: true
+            )
+          elsif stat.directory?
+            # Skip directory entries: parent directories are created
+            # automatically by every extractor from file entries, and
+            # trailing-'/' directory entries break Windows PowerShell 5.1
+            # Expand-Archive (Microsoft.PowerShell.Archive 1.0.1.0).
+            next
+          else
+            entries << ZipWriter::Entry.new(
+              name: rel,
+              source: full,
+              mode: stat.mode & 0o777,
+              mtime: stat.mtime
+            )
+          end
         end
       end
+
+      ZipWriter.create(zip_path, entries)
     end
 
     private
@@ -160,7 +177,7 @@ module Ocran
 
       lines = [
         "#!/bin/sh",
-        'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"',
+        'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"',
       ]
 
       @env.each do |name, value|

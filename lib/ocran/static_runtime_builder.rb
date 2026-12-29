@@ -193,7 +193,8 @@ module Ocran
     def export(name, value)
       return if HOST_ENV.include?(name.to_s)
       if C_PATH_ENV.include?(name.to_s) && value.to_s.start_with?(EXTRACT_ROOT.to_s)
-        verbose "Not setting #{name}: OpenSSL cannot read inside the executable (it uses the Windows certificate store)"
+        trust_store = @runtime.windows? ? "the Windows certificate store" : "the system CA bundle"
+        verbose "Not setting #{name}: OpenSSL cannot read inside the executable (it uses #{trust_store})"
         return
       end
 
@@ -448,7 +449,7 @@ module Ocran
               "from for the static runtime:\n#{loose.map { |name, source| "  #{name} (#{source})" }.join("\n")}"
       end
 
-      extensions = by_gem.flat_map do |spec, files|
+      by_gem.flat_map do |spec, files|
         if @runtime.gems.key?(spec.name)
           raise "#{spec.full_name} has a C extension the static runtime's own #{spec.name} does not link in " \
                 "(#{files.map(&:first).join(", ")})"
@@ -774,11 +775,16 @@ module Ocran
       r = (@resources || {}).reject { |_, v| v.nil? || (v.respond_to?(:empty?) && v.empty?) }
       return if r.empty?
 
+      if r[:icon_path] && !File.file?(r[:icon_path])
+        raise "Icon file #{r[:icon_path]} not found"
+      end
+      if r[:application_manifest] && !File.file?(r[:application_manifest])
+        raise "Manifest file #{r[:application_manifest]} not found"
+      end
+
       require_relative "pe_resources"
       PeResources.update(@path.to_s) do |pe|
         if r[:icon_path]
-          raise "Icon file #{r[:icon_path]} not found" unless File.file?(r[:icon_path])
-
           pe.set_icon(File.binread(r[:icon_path]))
         end
         if r[:version_strings] || r[:file_version] || r[:product_version]

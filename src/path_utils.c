@@ -20,10 +20,10 @@ bool IsCleanRelativePath(const char *path)
     }
 
 #ifdef _WIN32
-    /* Forbid Windows drive specification (e.g. "C:\") */
-    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
-        && path[1] == ':'
-        && is_path_separator(path[2])) {
+    /* Forbid Windows drive specifications ("C:\", "C:foo") and NTFS
+       alternate data streams ("file:stream"): colons are never valid in
+       relative Windows file names. */
+    if (strchr(path, ':')) {
         return false;
     }
 #endif
@@ -35,11 +35,10 @@ bool IsCleanRelativePath(const char *path)
 
 #ifdef __COSMOPOLITAN__
     /* A cosmopolitan stub splits paths at '/' only, but on Windows the
-       path ends up with the Win32 API, which splits at '\' as well: a
-       name like "..\x" would pass below as a single segment and then
-       climb out of the extraction directory. The packer never emits a
-       backslash in a name, so refuse all of them there. */
-    if (IsWindows() && strchr(path, '\\')) {
+       path ends up with the Win32 API, which splits at '\' as well and
+       interprets ':' as a drive specifier or alternate data stream. The
+       packer never emits either in a name, so refuse both there. */
+    if (IsWindows() && (strchr(path, '\\') || strchr(path, ':'))) {
         return false;
     }
 #endif

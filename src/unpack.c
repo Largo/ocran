@@ -300,17 +300,44 @@ const uint8_t Signature[] = { 0x41, 0xb6, 0xba, 0x4e };
 #ifdef _WIN32
 /* The NTHeader is another name for the PE header. It is the 'modern' executable header
    as opposed to the DOS_HEADER which exists for legacy reasons */
-static PIMAGE_NT_HEADERS retrieveNTHeader(const void *ptr) {
-  PIMAGE_DOS_HEADER dosHeader = (PIMAGE_DOS_HEADER)ptr;
+static PIMAGE_NT_HEADERS retrieveNTHeader(const void *ptr, size_t buffer_size) {
+  if (!ptr || buffer_size < sizeof(IMAGE_DOS_HEADER)) {
+    return NULL;
+  }
 
-  /* e_lfanew is an RVA (relative virtual address, i.e offset) to the NTHeader
-   to get a usable pointer we add the RVA to the base address */
-  return (PIMAGE_NT_HEADERS)((DWORD_PTR)dosHeader + (DWORD)dosHeader->e_lfanew);
+  const IMAGE_DOS_HEADER *dosHeader = (const IMAGE_DOS_HEADER *)ptr;
+  if (dosHeader->e_magic != IMAGE_DOS_SIGNATURE) {
+    return NULL;
+  }
+
+  if (dosHeader->e_lfanew < 0) {
+    return NULL;
+  }
+
+  size_t pe_offset = (size_t)dosHeader->e_lfanew;
+  if (pe_offset > buffer_size || sizeof(IMAGE_NT_HEADERS) > buffer_size - pe_offset) {
+    return NULL;
+  }
+
+  PIMAGE_NT_HEADERS ntHeader = (PIMAGE_NT_HEADERS)((const uint8_t *)ptr + pe_offset);
+  if (ntHeader->Signature != IMAGE_NT_SIGNATURE) {
+    return NULL;
+  }
+
+  return ntHeader;
 }
 
 /* Check whether there's an embedded digital signature */
 static bool isDigitallySigned(const void *ptr, size_t buffer_size) {
-  PIMAGE_NT_HEADERS ntHeader = retrieveNTHeader(ptr);
+  PIMAGE_NT_HEADERS ntHeader = retrieveNTHeader(ptr, buffer_size);
+  if (!ntHeader) {
+    return false;
+  }
+
+  if (ntHeader->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_SECURITY) {
+    return false;
+  }
+
   DWORD securityAddr = SECURITY_ENTRY(ntHeader).VirtualAddress;
   DWORD securitySize = SECURITY_ENTRY(ntHeader).Size;
 
@@ -320,12 +347,12 @@ static bool isDigitallySigned(const void *ptr, size_t buffer_size) {
   }
 
   /* Check if the security entry points to a valid location within the file */
-  if (securityAddr == 0 || securityAddr >= buffer_size) {
+  if (securityAddr == 0 || (size_t)securityAddr >= buffer_size) {
     return false;
   }
 
-  /* Check if the entire security entry fits within the file */
-  if (securityAddr + securitySize > buffer_size) {
+  /* Check if the entire security entry fits within the file (overflow-safe) */
+  if ((size_t)securitySize > buffer_size - (size_t)securityAddr) {
     return false;
   }
 
@@ -347,7 +374,10 @@ static const void *find_signature(const void *buffer, size_t buffer_size)
     }
     else {
         // Executable is digitally signed
-        PIMAGE_NT_HEADERS ntHeader = retrieveNTHeader(buffer);
+        PIMAGE_NT_HEADERS ntHeader = retrieveNTHeader(buffer, buffer_size);
+        if (!ntHeader) {
+            return NULL;
+        }
         DWORD securityAddr = SECURITY_ENTRY(ntHeader).VirtualAddress;
 
         if (securityAddr == 0 || securityAddr > buffer_size) {
