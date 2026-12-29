@@ -355,4 +355,96 @@ class TestStaticRuntimeBuilder < Minitest::Test
     build(output, windowed: true) { |b| b.cp(host_file("src/app.rb"), "src/app.rb") }
     assert_equal 2, File.binread(output, 2, 0x40 + 24 + 68).unpack1("v")
   end
+
+  def test_windows_stdlib_packs_bundled_win32_registry_gem
+    runtime_file("lib/ruby/gems/4.0.0/gems/win32-registry-0.1.2/lib/win32/registry.rb", "# win32-registry")
+    runtime_file("lib/ruby/gems/4.0.0/specifications/win32-registry-0.1.2.gemspec",
+                 'Gem::Specification.new { |s| s.name = "win32-registry"; s.version = "0.1.2" }')
+    info = JSON.parse(File.read(File.join(@runtime_dir, "runtime.json")))
+    info["gems"]["win32-registry"] = "specifications/win32-registry-0.1.2.gemspec"
+    File.write(File.join(@runtime_dir, "runtime.json"), JSON.generate(info))
+
+    _, members = build { |b| b.cp(host_file("src/app.rb"), "src/app.rb") }
+    assert_equal "# win32-registry", members["lib/ruby/gems/4.0.0/gems/win32-registry-0.1.2/lib/win32/registry.rb"]
+    assert members.key?("lib/ruby/gems/4.0.0/specifications/win32-registry-0.1.2.gemspec")
+
+    linux_runtime!
+    _, linux_members = build(File.join(@dir, "linux-app")) { |b| b.cp(host_file("src/app.rb"), "src/app.rb") }
+    refute linux_members.key?("lib/ruby/gems/4.0.0/gems/win32-registry-0.1.2/lib/win32/registry.rb")
+  end
+
+  def test_content_addressed_platform_gem_becomes_flat_ruby_gem
+    builder = Ocran::StaticRuntimeBuilder.allocate
+    builder.instance_variable_set(:@runtime, runtime)
+    builder.instance_variable_set(:@skipped, Hash.new { |h, k| h[k] = [] })
+    builder.instance_variable_set(:@renamed_gems, {})
+
+    old_full = "tds-1.0-x86_64-linux-deadbeef"
+    assert_equal ["tds", old_full, nil],
+                 builder.send(:gem_of, "gems/specifications/4.1/#{old_full}.gemspec")
+
+    spec = Gem::Specification.new do |s|
+      s.name = "tds"
+      s.version = "1.0"
+      s.platform = "x86_64-linux"
+      s.summary = "tds"
+      s.content_address = "deadbeef" if s.respond_to?(:content_address=)
+    end
+    spec_full = spec.full_name
+    rb = host_file("tds.rb", "module Tds; end")
+    entries = {
+      "gems/specifications/4.1/#{spec_full}.gemspec" => host_file("tds.gemspec", spec.to_ruby),
+      "gems/gems/#{spec_full}/lib/tds.rb" => rb,
+    }
+    builder.instance_variable_set(:@entries, entries)
+    builder.instance_variable_set(:@data_size, entries.values.sum { |p| File.size(p) })
+
+    work = File.join(@dir, "work-ca")
+    FileUtils.mkdir_p(work)
+    builder.send(:use_as_ruby_platform_gem, spec, work)
+
+    rewritten = builder.instance_variable_get(:@entries)
+    assert_equal ["gems/gems/tds-1.0/lib/tds.rb", "gems/specifications/tds-1.0.gemspec"], rewritten.keys.sort
+    spec_text = File.read(rewritten["gems/specifications/tds-1.0.gemspec"])
+    assert_match(/s\.name = "tds"/, spec_text)
+    refute_match(/content_address/, spec_text)
+  end
+
+  def test_write_runtime_info_detects_prism_feature_and_abi_scoped_specs
+    Dir.mktmpdir("ocran-rt-info-") do |tmp|
+      build_dir = File.join(tmp, "ruby-build")
+      out_dir = File.join(tmp, "out")
+      FileUtils.mkdir_p(File.join(build_dir, "ext"))
+      FileUtils.mkdir_p(File.join(build_dir, "enc"))
+      FileUtils.mkdir_p(File.join(out_dir, "lib/ruby/gems/4.1.0/specifications/4.1"))
+
+      File.write(File.join(build_dir, "rbconfig.rb"), <<~RB)
+        CONFIG["MAJOR"] = "4"
+        CONFIG["MINOR"] = "1"
+        CONFIG["TEENY"] = "0"
+        CONFIG["ruby_version"] = "4.1.0"
+        CONFIG["arch"] = "x86_64-linux-musl"
+        CONFIG["target_os"] = "linux-musl"
+        CONFIG["ENABLE_SHARED"] = "no"
+      RB
+      File.write(File.join(build_dir, "ext/extinit.c"), 'init(Init_zlib, "zlib");' + "\n")
+      File.write(File.join(build_dir, "enc/encinit.c"), "")
+      File.write(File.join(build_dir, "prism_init.o"), "")
+      File.write(File.join(build_dir, "prism_init.c"), 'ruby_init_ext("ruby/prism/prism.so", Init_prism);' + "\n")
+      File.binwrite(File.join(out_dir, "ocran-runtime"), "ELF")
+      File.write(
+        File.join(out_dir, "lib/ruby/gems/4.1.0/specifications/4.1/win32-registry-0.1.2-x64-deadbeef.gemspec"),
+        'Gem::Specification.new { |s| s.name = "win32-registry"; s.version = "0.1.2" }'
+      )
+
+      script = File.expand_path("../runtime/write-runtime-info.rb", __dir__)
+      out, status = Open3.capture2e(RbConfig.ruby, script, build_dir, out_dir)
+      assert status.success?, out
+
+      info = JSON.parse(File.read(File.join(out_dir, "runtime.json")))
+      assert_includes info["static_features"], "ruby/prism/prism"
+      refute_includes info["static_features"], "prism/prism"
+      assert_equal "specifications/4.1/win32-registry-0.1.2-x64-deadbeef.gemspec", info["gems"]["win32-registry"]
+    end
+  end
 end

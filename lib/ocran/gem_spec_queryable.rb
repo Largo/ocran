@@ -44,11 +44,16 @@ module Ocran
         return unless defined?(Gem)
 
         feature = Pathname(path)
+        ruby_abi = Gem.respond_to?(:ruby_abi) ? Gem.ruby_abi : nil
         Gem.path.each do |gem_path|
           gems_dir = File.join(gem_path, "gems")
           next unless feature.subpath?(gems_dir)
 
           full_name = feature.relative_path_from(gems_dir).each_filename.first
+          if ruby_abi
+            abi_spec_path = File.join(gem_path, "specifications", ruby_abi, "#{full_name}.gemspec")
+            return abi_spec_path if File.exist?(abi_spec_path)
+          end
           spec_path = File.join(gem_path, "specifications", "#{full_name}.gemspec")
           return spec_path if File.exist?(spec_path)
         end

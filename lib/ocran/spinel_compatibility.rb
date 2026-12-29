@@ -135,16 +135,16 @@ module Ocran
           # time: a literal, or a heredoc without interpolation. Some
           # interpolations (a surrounding literal-list loop variable) work too.
           case args.first
-          when Prism::StringNode
+          when prism::StringNode
             nil
-          when Prism::InterpolatedStringNode
+          when prism::InterpolatedStringNode
             flag(:warning, node, "#{name} of an interpolated string compiles only when Spinel can work out its text at compile time")
           else
             flag(:error, node, "#{name} of a string built at run time is not supported (a literal string or the block form works)")
           end
         end
       when :define_method
-        check_define_method(node, args.first) if receiver.nil? || receiver.is_a?(Prism::SelfNode)
+        check_define_method(node, args.first) if receiver.nil? || receiver.is_a?(prism::SelfNode)
       when :instance_variable_get, :instance_variable_set
         unless literal?(args.first)
           flag(:error, node, "#{name} with a computed name is not supported (only literal names like :@x)")
@@ -159,7 +159,7 @@ module Ocran
         end
       when :local_variable_get
         # binding.local_variable_get(:x) with a literal name is supported.
-        if receiver.is_a?(Prism::CallNode) && receiver.name == :binding && literal?(args.first)
+        if receiver.is_a?(prism::CallNode) && receiver.name == :binding && literal?(args.first)
           @allowed[receiver.object_id] = true
         end
       when :each_object, :count_objects
@@ -203,15 +203,15 @@ module Ocran
 
     def static_name?(node)
       case node
-      when Prism::SymbolNode, Prism::StringNode
+      when prism::SymbolNode, prism::StringNode
         true
-      when Prism::InterpolatedSymbolNode, Prism::InterpolatedStringNode
+      when prism::InterpolatedSymbolNode, prism::InterpolatedStringNode
         node.parts.all? do |part|
-          part.is_a?(Prism::StringNode) ||
-            (part.is_a?(Prism::EmbeddedStatementsNode) && part.statements&.body&.size == 1 &&
+          part.is_a?(prism::StringNode) ||
+            (part.is_a?(prism::EmbeddedStatementsNode) && part.statements&.body&.size == 1 &&
              static_name?(part.statements.body.first))
         end
-      when Prism::CallNode
+      when prism::CallNode
         # n.to_sym, n.to_s
         %i[to_sym to_s].include?(node.name) && node.arguments.nil? && static_name?(node.receiver)
       else
@@ -225,15 +225,15 @@ module Ocran
       vars = []
       walk = lambda do |n|
         case n
-        when Prism::SymbolNode, Prism::StringNode, Prism::IntegerNode then true
-        when Prism::LocalVariableReadNode then literal_loop_var?(n) && vars << n
-        when Prism::CallNode
+        when prism::SymbolNode, prism::StringNode, prism::IntegerNode then true
+        when prism::LocalVariableReadNode then literal_loop_var?(n) && vars << n
+        when prism::CallNode
           n.block.nil? && !n.receiver.nil? && walk.(n.receiver) &&
             (n.arguments&.arguments || []).all? { |a| walk.(a) }
-        when Prism::InterpolatedSymbolNode, Prism::InterpolatedStringNode
-          n.parts.all? { |p| p.is_a?(Prism::StringNode) || (p.is_a?(Prism::EmbeddedStatementsNode) && p.statements&.body&.size == 1 && walk.(p.statements.body.first)) }
-        when Prism::ParenthesesNode
-          n.body.is_a?(Prism::StatementsNode) && n.body.body.size == 1 && walk.(n.body.body.first)
+        when prism::InterpolatedSymbolNode, prism::InterpolatedStringNode
+          n.parts.all? { |p| p.is_a?(prism::StringNode) || (p.is_a?(prism::EmbeddedStatementsNode) && p.statements&.body&.size == 1 && walk.(p.statements.body.first)) }
+        when prism::ParenthesesNode
+          n.body.is_a?(prism::StatementsNode) && n.body.body.size == 1 && walk.(n.body.body.first)
         else false
         end
       end
@@ -241,16 +241,16 @@ module Ocran
     end
 
     def string_argument?(node, args)
-      node.block.nil? && args.any? && !args.first.is_a?(Prism::BlockArgumentNode)
+      node.block.nil? && args.any? && !args.first.is_a?(prism::BlockArgumentNode)
     end
 
     # A superclass Spinel knows at compile time: a constant, or a
     # Struct.new / Data.define call.
     def static_superclass?(node)
       case node
-      when Prism::ConstantReadNode, Prism::ConstantPathNode
+      when prism::ConstantReadNode, prism::ConstantPathNode
         true
-      when Prism::CallNode
+      when prism::CallNode
         (node.name == :new && constant?(node.receiver, :Struct)) ||
           (node.name == :define && constant?(node.receiver, :Data))
       else

@@ -246,7 +246,7 @@ module Ocran
       "lib/ruby/#{@runtime.ruby_api_version}/#{rest}"
     end
 
-    GEM_PATH_ENTRY = %r{(?:gems|specifications(?:/default)?|extensions/[^/]+/[^/]+)/([^/]+?)(?:\.gemspec)?(?:/(.*))?\z}
+    GEM_PATH_ENTRY = %r{(?:gems|specifications(?:/(?:default|\d+\.\d+))?|extensions/[^/]+/[^/]+)/([^/]+?)(?:\.gemspec)?(?:/(.*))?\z}
 
     # [name, full name, path inside the gem directory] of the gem a target
     # belongs to when it lies in a gem path (gems/, specifications/,
@@ -331,13 +331,17 @@ module Ocran
     # Windows never sees them loaded. They are small; always pack them.
     def add_windows_stdlib
       dir = @runtime.dir / "lib/ruby" / @runtime.ruby_api_version / "win32"
-      return unless dir.directory?
+      if dir.directory?
+        dir.find do |path|
+          next unless path.file? && path.extname == ".rb"
 
-      dir.find do |path|
-        next unless path.file? && path.extname == ".rb"
-
-        add(path.relative_path_from(@runtime.dir).to_s, path)
+          add(path.relative_path_from(@runtime.dir).to_s, path)
+        end
       end
+      # Ruby 4.1 moved win32/registry.rb out of stdlib into the bundled
+      # win32-registry gem, while win32/resolv.rb remains in stdlib and
+      # requires it.
+      pack_runtime_gem("win32-registry") if @runtime.gems.key?("win32-registry")
     end
 
     # What only a Windows executable has: a subsystem, resources, DLLs.
@@ -552,7 +556,8 @@ module Ocran
       return [] unless File.file?(spec_file)
 
       home = File.join(File.dirname(source_dir), "build-gems")
-      local = Dir[File.join(home, "specifications", "*.gemspec")].filter_map { |f| Gem::Specification.load(f) }
+      local = Dir[File.join(home, "specifications", "*.gemspec"),
+                  File.join(home, "specifications", "*", "*.gemspec")].filter_map { |f| Gem::Specification.load(f) }
       missing = Gem::Specification.load(spec_file).runtime_dependencies.reject do |dep|
         Gem::Specification.any? { |s| dep.match?(s) } || local.any? { |s| dep.match?(s) }
       end
@@ -574,14 +579,19 @@ module Ocran
     def use_as_ruby_platform_gem(spec, work)
       ruby_spec = spec.dup
       ruby_spec.platform = Gem::Platform::RUBY
+      # RubyGems 4.1+ content-addressed platform gems encode a hash suffix in
+      # full_name and live under specifications/<ruby_abi>/. Clear the content
+      # address when rewriting to a plain "ruby" platform gem so it is
+      # discoverable from flat specifications/ on the target runtime.
+      ruby_spec.content_address = nil if ruby_spec.respond_to?(:content_address=)
       return if ruby_spec.full_name == spec.full_name
 
       spec_file = File.join(work, "#{ruby_spec.full_name}.gemspec")
       File.write(spec_file, ruby_spec.to_ruby)
       old, new = spec.full_name, ruby_spec.full_name
       @entries = @entries.to_h do |name, source|
-        if name.match?(%r{(\A|/)specifications/#{Regexp.escape(old)}\.gemspec\z})
-          [name.sub("#{old}.gemspec", "#{new}.gemspec"), Pathname(spec_file)]
+        if name.match?(%r{(\A|/)specifications/(?:\d+\.\d+/)?#{Regexp.escape(old)}\.gemspec\z})
+          [name.sub(%r{(\A|/)specifications/(?:\d+\.\d+/)?#{Regexp.escape(old)}\.gemspec\z}) { "#{$1}specifications/#{new}.gemspec" }, Pathname(spec_file)]
         else
           [name.sub(%r{(\A|/)(gems|extensions/[^/]+/[^/]+)/#{Regexp.escape(old)}(/|\z)}) { "#{$1}#{$2}/#{new}#{$3}" }, source]
         end

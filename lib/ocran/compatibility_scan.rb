@@ -61,6 +61,29 @@ module Ocran
       @def_depth = 0
     end
 
+    # Returns the Prism parser module to use, or nil if unavailable.
+    # On Ruby 4.1+, prefer the interpreter's built-in ::Ruby::Prism (without
+    # calling `require "ruby/prism"`, which conflicts with Ruby::Box) before
+    # falling back to the `prism` gem. Checking ::Ruby::Prism first avoids
+    # Ruby 4.1's bundled_gems warning on STDERR when `prism` is not in the
+    # application's Gemfile and avoids older 1.x prism gems in Gemfile.lock
+    # rejecting Ruby 4.1 syntax.
+    def self.prism_module
+      return @prism_module if defined?(@prism_module)
+
+      @prism_module =
+        if defined?(::Ruby::Prism)
+          ::Ruby::Prism
+        else
+          begin
+            require "prism"
+            ::Prism
+          rescue LoadError
+            nil
+          end
+        end
+    end
+
     # The name the report uses for the target, e.g. "Spinel".
     def target = raise(NotImplementedError)
 
@@ -188,20 +211,22 @@ module Ocran
 
     # --- Shared machinery -----------------------------------------------
 
+    def prism = CompatibilityScan.prism_module
+
     def flag(severity, node, message)
       add(severity, @current_origin, @current_path, node&.location&.start_line, message)
     end
 
     def literal?(node)
-      node.is_a?(Prism::SymbolNode) || node.is_a?(Prism::StringNode)
+      node.is_a?(prism::SymbolNode) || node.is_a?(prism::StringNode)
     end
 
     def kernel_receiver?(receiver)
-      receiver.nil? || (receiver.is_a?(Prism::ConstantReadNode) && receiver.name == :Kernel)
+      receiver.nil? || (receiver.is_a?(prism::ConstantReadNode) && receiver.name == :Kernel)
     end
 
     def constant?(node, name)
-      node.is_a?(Prism::ConstantReadNode) && node.name == name
+      node.is_a?(prism::ConstantReadNode) && node.name == name
     end
 
     # True inside a method body.
@@ -211,26 +236,26 @@ module Ocran
     # time, to each element of a literal list in turn: the block variable of
     # `%w[a b].each { |n| ... }`, `[:a, :b].each`, or `NAMES.each`.
     def literal_loop_var?(node)
-      node.is_a?(Prism::LocalVariableReadNode) && @loop_vars.any? { |vars| vars.include?(node.name) }
+      node.is_a?(prism::LocalVariableReadNode) && @loop_vars.any? { |vars| vars.include?(node.name) }
     end
 
     # The block variables of a literal-list loop, or [] for any other call.
     def literal_loop_vars(node)
-      return [] unless node.name == :each && node.block.is_a?(Prism::BlockNode)
+      return [] unless node.name == :each && node.block.is_a?(prism::BlockNode)
 
       list = node.receiver
       literal_list = case list
-                     when Prism::ArrayNode then list.elements.all? { |e| literal?(e) }
-                     when Prism::ConstantReadNode, Prism::ConstantPathNode then true
+                     when prism::ArrayNode then list.elements.all? { |e| literal?(e) }
+                     when prism::ConstantReadNode, prism::ConstantPathNode then true
                      else false
                      end
       return [] unless literal_list
 
       params = node.block.parameters
-      params = params.parameters if params.is_a?(Prism::BlockParametersNode)
-      return [] unless params.is_a?(Prism::ParametersNode)
+      params = params.parameters if params.is_a?(prism::BlockParametersNode)
+      return [] unless params.is_a?(prism::ParametersNode)
 
-      params.requireds.grep(Prism::RequiredParameterNode).map(&:name)
+      params.requireds.grep(prism::RequiredParameterNode).map(&:name)
     end
 
     def with_loop_vars(vars)
@@ -265,10 +290,7 @@ module Ocran
     end
 
     def prism_available?
-      require "prism"
-      true
-    rescue LoadError
-      false
+      !prism.nil?
     end
 
     def add(severity, origin, path, line, message)
@@ -276,7 +298,7 @@ module Ocran
     end
 
     def scan_file(path, origin, &enqueue)
-      result = Prism.parse_file(path.to_s)
+      result = prism.parse_file(path.to_s)
       @current_path = path
       @current_origin = origin
       @enqueue = enqueue
@@ -298,7 +320,7 @@ module Ocran
 
       if %i[require require_relative].include?(name) && kernel
         arg = args.first
-        if arg.is_a?(Prism::StringNode)
+        if arg.is_a?(prism::StringNode)
           if name == :require
             require_feature(node, arg.unescaped)
           else
@@ -420,8 +442,10 @@ module Ocran
     def self.const_missing(name)
       return super unless name == :Visitor
 
-      require "prism"
-      visitor = Class.new(Prism::Visitor) do
+      parser = CompatibilityScan.prism_module
+      raise LoadError, "cannot load such file -- prism" unless parser
+
+      visitor = Class.new(parser::Visitor) do
         def initialize(scan)
           super()
           @scan = scan

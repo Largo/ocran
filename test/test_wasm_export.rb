@@ -111,6 +111,7 @@ class TestWasmExport < Minitest::Test
       require "helper"
       Thread.new { }
       autoload :Foo, "foo"
+      autoload_relative :Bar, "bar"
     RUBY
     report = analysis.report
 
@@ -118,6 +119,7 @@ class TestWasmExport < Minitest::Test
     assert_match(/app\.rb:3: require "optparse": .*standard library.*PicoRuby does not have/, report)
     assert_match(/app\.rb:5: Thread\.new: PicoRuby has no Thread; use Task/, report)
     assert_match(/app\.rb:6: autoload is not supported/, report)
+    assert_match(/app\.rb:7: autoload_relative is not supported/, report)
     assert_equal [File.join(@tmp, "lib", "helper.rb")], analysis.local_requires.map { |r| r.target.to_s }
   end
 
@@ -177,12 +179,15 @@ class TestWasmExport < Minitest::Test
 
   def cache_ruby_wasm
     version = RUBY_VERSION.split(".").first(2).join(".")
-    version = "4.0" unless %w[4.0 3.4 3.3 3.2].include?(version)
-    ruby_wasm = begin
-      Gem::Specification.find_by_name("ruby_wasm").version.to_s
-    rescue Gem::LoadError, Gem::Exception
-      "2.10.1"
+    version = "4.1" unless %w[4.1 4.0 3.4 3.3 3.2].include?(version)
+    # Query outside Bundler so `bundle exec` sees a `ruby_wasm` gem installed
+    # separately (as in CI), matching the `Bundler.with_original_env` child in
+    # #ocran.
+    ruby_wasm = Bundler.with_original_env do
+      out, status = Open3.capture2e(RbConfig.ruby, "-e", 'print Gem::Specification.find_by_name("ruby_wasm").version')
+      status.success? ? out.strip : "2.10.1"
     end
+    version = "4.0" if version == "4.1" && Gem::Version.new(ruby_wasm) < Gem::Version.new("2.11.1")
     cache_npm("@ruby/#{version}-wasm-wasi", ruby_wasm, "dist/ruby+stdlib.wasm" => "prebuilt ruby")
     cache_npm("@ruby/wasm-wasi", ruby_wasm, "dist/browser.umd.js" => "// umd")
   end
@@ -307,5 +312,25 @@ class TestWasmExport < Minitest::Test
     out, status = ocran(dir, "wasm.rb", "--wasm", "--spinel")
     refute status.success?
     assert_match(/cannot be used with --spinel/, out)
+  end
+
+  def test_wasm_ruby_version_supports_4_1_with_fallback
+    require_relative "../lib/ocran/wasm_builder"
+    require_relative "../lib/ocran/option"
+
+    assert_includes ::Ocran::WasmBuilder::RUBY_VERSIONS, "4.1"
+    option = ::Ocran::Option.new
+    File.write(File.join(@tmp, "app.rb"), "puts 1\n")
+    option.parse([File.join(@tmp, "app.rb"), "--wasm", "--wasm-ruby", "4.1"])
+    builder = ::Ocran::WasmBuilder.new(option)
+    assert_equal "4.1", builder.send(:wasm_ruby_version, "2.11.1")
+
+    if RUBY_VERSION.start_with?("4.1.")
+      auto_option = ::Ocran::Option.new
+      auto_option.parse([File.join(@tmp, "app.rb"), "--wasm"])
+      auto_builder = ::Ocran::WasmBuilder.new(auto_option)
+      assert_equal "4.1", auto_builder.send(:wasm_ruby_version, "2.11.1")
+      assert_equal "4.0", auto_builder.send(:wasm_ruby_version, "2.10.1")
+    end
   end
 end

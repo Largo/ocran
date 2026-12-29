@@ -26,9 +26,25 @@ encinit = File.read(File.join(build, "enc/encinit.c"))
 encinit.scan(/^\s*provide\(\w+, "([^"]+)"\)/) { features << $1 }
 encinit.scan(/^\s*init_enc\((\w+)\)/) { features << "enc/#{$1}" }
 encinit.scan(/^\s*init_trans\((\w+)\)/) { features << "enc/trans/#{$1}" }
-# Prism's extension is compiled into libruby itself and registers as
-# prism/prism.so at startup (prism_init.c).
-features << "prism/prism" if Dir[File.join(build, "prism_init.{o,obj}")].any?
+# Prism's extension is compiled into libruby itself and registers via
+# ruby_init_ext(...) at startup in prism_init.c ("prism/prism.so" on Ruby
+# 3.4/4.0, "ruby/prism/prism.so" on Ruby 4.1+).
+if Dir[File.join(build, "prism_init.{o,obj}")].any?
+  makefile = File.join(build, "Makefile")
+  srcdir = File.file?(makefile) && File.read(makefile)[/^\s*srcdir\s*=\s*(.+)$/, 1]&.strip
+  prism_init_c = [
+    File.join(build, "prism_init.c"),
+    srcdir && File.expand_path("prism_init.c", File.expand_path(srcdir, build)),
+    File.expand_path("../ruby/prism_init.c", build),
+  ].compact.find { |p| File.file?(p) }
+  prism_feature =
+    if prism_init_c && (m = File.read(prism_init_c).match(/ruby_init_ext\(\s*"([^"]+)"/))
+      m[1].delete_suffix(".so")
+    else
+      Gem::Version.new(version) >= Gem::Version.new("4.1.0") ? "ruby/prism/prism" : "prism/prism"
+    end
+  features << prism_feature
+end
 ext_files.each { |f| features << File.read(f).split(" ", 2).first }
 abort "no statically linked extensions found in #{build}" if features.empty?
 
@@ -64,9 +80,11 @@ info = {
   # Features (as given to require) of the C extensions linked in.
   "static_features" => features.uniq.sort,
   # Gems shipped with the runtime: name => gemspec path relative to gem_dir
-  # (specifications/default/... for default gems).
-  "gems" => Dir[File.join(gems_dir, "specifications/{,default/}*.gemspec")].to_h { |spec|
-    [File.basename(spec, ".gemspec").sub(/-[^-]+\z/, ""), spec.delete_prefix("#{gems_dir}/")]
+  # (specifications/default/... for default gems, specifications/<abi>/... for
+  # RubyGems 4.1+ content-addressed gems).
+  "gems" => Dir[File.join(gems_dir, "specifications/*.gemspec"), File.join(gems_dir, "specifications/*/*.gemspec")].to_h { |spec|
+    name = Gem::Specification.load(spec)&.name || File.basename(spec, ".gemspec").sub(/-[^-]+\z/, "")
+    [name, spec.delete_prefix("#{gems_dir}/")]
   }.sort.to_h,
 }
 File.write(File.join(dir, "runtime.json"), JSON.pretty_generate(info) + "\n")

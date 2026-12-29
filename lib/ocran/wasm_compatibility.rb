@@ -167,8 +167,8 @@ module Ocran
         if constant?(receiver, :Thread)
           flag(:error, node, "Thread.#{name}: PicoRuby has no Thread; use Task, its cooperative tasks")
         end
-      when :autoload
-        flag(:error, node, "autoload is not supported by PicoRuby; require the file instead") if kernel || receiver
+      when :autoload, :autoload_relative
+        flag(:error, node, "#{name} is not supported by PicoRuby; require the file instead") if kernel || receiver
       when :refine, :using
         if receiver.nil? && args.size == 1 && (node.block || name == :using)
           flag(:error, node, "refinements (refine / using) are not supported by PicoRuby")

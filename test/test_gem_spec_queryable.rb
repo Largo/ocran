@@ -61,4 +61,28 @@ class TestGemSpecQueryable < Minitest::Test
     end
     assert_equal "Failed to load gemspec for #{orphan}\n", out
   end
+
+  def test_find_spec_file_finds_abi_scoped_content_addressed_gemspec
+    skip "Gem.ruby_abi is RubyGems 4.1+" unless Gem.respond_to?(:ruby_abi)
+
+    Dir.mktmpdir do |raw_dir|
+      dir = File.realpath(raw_dir)
+      full_name = "demo-1.0-arm64-darwin-25-deadbeef"
+      feature = File.join(dir, "gems", full_name, "lib", "demo.rb")
+      abi_spec = File.join(dir, "specifications", Gem.ruby_abi, "#{full_name}.gemspec")
+      FileUtils.mkdir_p(File.dirname(feature))
+      FileUtils.mkdir_p(File.dirname(abi_spec))
+      File.write(feature, "DEMO = 1\n")
+      File.write(abi_spec, 'Gem::Specification.new { |s| s.name = "demo"; s.version = "1.0" }')
+
+      saved_home = Gem.dir
+      saved_path = Gem.path.dup
+      Gem.use_paths(dir, [dir])
+      begin
+        assert_equal abi_spec, Ocran::GemSpecQueryable.find_spec_file(feature)
+      ensure
+        Gem.use_paths(saved_home, saved_path)
+      end
+    end
+  end
 end

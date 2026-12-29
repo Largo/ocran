@@ -449,24 +449,36 @@ module Ocran
       # Since https://github.com/rubygems/rubygems/commit/cad4cf16cf8fcc637d9da643ef97cf0be2ed63cb
       # rubygems/core_ext/kernel_require.rb is loaded via IO.read+eval rather than require,
       # so it never appears in $LOADED_FEATURES and must be added manually.
+      # In addition, Ruby 4.1 (Feature #21951) made ErrorHighlight, DidYouMean and
+      # SyntaxSuggest lazy C-level autoloads, so scripts that do not activate a gem
+      # during dependency detection no longer trigger Gem.paths at startup and omit
+      # rubygems/path_support.rb. In a packaged app without a host Ruby, any later
+      # Gem.path lookup or rescued LoadError inside Kernel#require triggers
+      # Gem.try_activate -> Gem::PathSupport and crashes with NameError unless
+      # path_support.rb is packed alongside rubygems.rb too.
       # We check multiple candidate locations because the layout varies by Ruby setup:
       # - Standard Ruby (including RubyInstaller on Windows): rubygems.rb lives in rubylibdir
       # - Ruby with rubygems-update (e.g. asdf on Linux/macOS): rubygems.rb lives in site_ruby
-      # kernel_require.rb must be packed alongside the rubygems.rb that was actually loaded,
-      # because rubygems.rb uses require_relative to load it.
-      kernel_require_rel = "rubygems/core_ext/kernel_require.rb"
-      unless features.any? { |f| f.to_posix.end_with?(kernel_require_rel) }
+      # Both files must be packed alongside the rubygems.rb that was actually loaded.
+      required_rubygems_files = %w[
+        rubygems/core_ext/kernel_require.rb
+        rubygems/path_support.rb
+      ]
+      candidate_dirs = nil
+      required_rubygems_files.each do |rel|
+        next if features.any? { |f| f.to_posix.end_with?(rel) }
+
         # Prefer the location alongside the actually-loaded rubygems.rb, fall back to
         # rubylibdir. Consider every feature ending in "/rubygems.rb", because a plain
         # suffix match can also hit unrelated files such as bundler's
         # lib/bundler/source/rubygems.rb (loaded before rubygems.rb under bundle exec);
-        # the existence check below skips candidates without the core_ext file.
-        candidate_dirs = features.select { |f| f.to_posix.end_with?("/rubygems.rb") }.map(&:dirname)
-        candidate_dirs << Pathname(RbConfig::CONFIG["rubylibdir"])
+        # the existence check below skips candidates without the target file.
+        candidate_dirs ||= features.select { |f| f.to_posix.end_with?("/rubygems.rb") }.map(&:dirname) +
+                           [Pathname(RbConfig::CONFIG["rubylibdir"])]
         candidate_dirs.each do |base_dir|
-          kernel_require_path = base_dir / kernel_require_rel
-          if kernel_require_path.exist?
-            features.push(kernel_require_path)
+          candidate = base_dir / rel
+          if candidate.exist?
+            features.push(candidate)
             break
           end
         end
@@ -880,8 +892,11 @@ module Ocran
 
         spec_dir = spec_file.dirname
         default_spec = spec_dir.basename.to_s == "default"
-        # The gem's base directory: specs live in <base_dir>/specifications[/default]
-        base_dir = default_spec ? spec_dir.dirname.dirname : spec_dir.dirname
+        # The gem's base directory: specs live in <base_dir>/specifications,
+        # <base_dir>/specifications/default, or (RubyGems 4.1+ content-addressed
+        # gems) <base_dir>/specifications/<ruby_abi>.
+        nested_spec_dir = default_spec || spec_dir.dirname.basename.to_s == "specifications"
+        base_dir = nested_spec_dir ? spec_dir.dirname.dirname : spec_dir.dirname
         # Relative packed location of base_dir; nil when the gem lives outside
         # the Ruby prefix, in which case its files are packed under GEMDIR
         # with the same layout.
@@ -1254,6 +1269,14 @@ module Ocran
 
       # Set environment variable
       builder.export("RUBYOPT", rubyopt_result.rubyopt)
+      if defined?(::Ruby::Box) && ::Ruby::Box.enabled?
+        builder.export("RUBY_BOX", "1")
+        if @option.static_runtime? || @option.cosmo_ruby
+          warning "RUBY_BOX=1 was enabled during build, but single-binary runtimes start the Ruby interpreter " \
+                  "before OCRAN's bootstrap runs; set RUBY_BOX=1 in the process environment before launching " \
+                  "the packaged executable"
+        end
+      end
       neutralize_bundler_env(builder)
       # Add the load path that are required with the correct path after
       # src_prefix was adjusted.

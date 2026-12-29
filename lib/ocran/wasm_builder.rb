@@ -40,7 +40,7 @@ module Ocran
     include CommandOutput
 
     # Versions of CRuby that ruby.wasm publishes prebuilt.
-    RUBY_VERSIONS = %w[4.0 3.4 3.3 3.2].freeze
+    RUBY_VERSIONS = %w[4.1 4.0 3.4 3.3 3.2].freeze
 
     # Used when the ruby_wasm gem's own version cannot be determined. The
     # JavaScript runtime, the prebuilt interpreter and rbwasm come from the
@@ -104,8 +104,8 @@ module Ocran
       end
 
       warn_about(analysis)
-      ruby_version = wasm_ruby_version
       npm_version = ruby_wasm_version
+      ruby_version = wasm_ruby_version(npm_version)
       verbose "Using rbwasm #{npm_version} at #{rbwasm.last}, Ruby #{ruby_version}"
 
       native = bundle.select { |gem| gem["native"] }
@@ -282,7 +282,7 @@ module Ocran
 
     # The CRuby version closest to the one OCRAN runs on, so the program
     # meets the Ruby it was written for.
-    def wasm_ruby_version
+    def wasm_ruby_version(npm_version = ruby_wasm_version)
       if (wanted = @option.wasm_ruby)
         return wanted if RUBY_VERSIONS.include?(wanted)
 
@@ -290,6 +290,11 @@ module Ocran
       end
 
       host = RUBY_VERSION.split(".").first(2).join(".")
+      if host == "4.1" && Gem::Version.new(npm_version) < Gem::Version.new("2.11.1")
+        # @ruby/4.1-wasm-wasi was first published in ruby.wasm 2.11.1.
+        return "4.0"
+      end
+
       RUBY_VERSIONS.include?(host) ? host : RUBY_VERSIONS.first
     end
 

@@ -10,7 +10,7 @@ GEM
     equalizer (0.0.11)
     facets (3.1.0)
     fiddle (1.1.8)
-    fxruby (1.6.50)
+    fxruby (1.6.51)
       mini_portile2 (~> 2.1)
     glimmer (2.8.1)
       array_include_methods (>= 1.4.0, < 1.6.0)
