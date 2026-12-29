@@ -120,7 +120,8 @@ class TestRuby4Packaging < Minitest::Test
         Bundler.with_original_env do
           Open3.capture2e(
             { "PATH" => "C:\\Windows\\system32;C:\\Windows", "OCRAN_PROBE_RUNTIME" => "1" },
-            "cmd", "/c", launcher
+            "cmd", "/c", File.basename(launcher),
+            chdir: out_dir
           )
         end
       else
@@ -142,14 +143,18 @@ class TestRuby4Packaging < Minitest::Test
       end
     RUBY
     script = File.join(@tmp, "box_app", "main.rb")
+    # Require a pure-Ruby bundled gem (base64) and a local file inside the box
+    # only. Pure-Ruby avoids RubyInstaller's Windows SxS error 14001 when
+    # Ruby::Box copies a C extension (.so) into a temp dir without its sibling
+    # .so-assembly.manifest.
     File.write(script, <<~'RUBY')
       raise "Ruby::Box not enabled" unless Ruby::Box.enabled?
       helper = File.expand_path("lib/boxed_helper", __dir__)
       $box = Ruby::Box.new
-      $box.eval("require 'csv'; require #{helper.inspect}")
-      row = $box.eval('CSV.parse_line("a,b").join(":")')
+      $box.eval("require 'base64'; require #{helper.inspect}")
+      encoded = $box.eval('Base64.strict_encode64("box")')
       val = $box.eval("BoxedHelper.value")
-      puts "BOX_OK:#{Ruby::Box.enabled?}:#{row}:#{val}"
+      puts "BOX_OK:#{Ruby::Box.enabled?}:#{encoded}:#{val}"
     RUBY
 
     out_dir = File.join(@tmp, "box_out")
@@ -167,19 +172,20 @@ class TestRuby4Packaging < Minitest::Test
     assert_match(/RUBY_BOX/, File.read(launcher), "launcher did not export RUBY_BOX=1")
 
     # Launch WITHOUT RUBY_BOX in caller's environment: the packaged app must
-    # enable Ruby::Box itself and resolve both csv and lib/boxed_helper.rb.
+    # enable Ruby::Box itself and resolve both base64 and lib/boxed_helper.rb.
     run_out, run_status =
       if Gem.win_platform?
         Bundler.with_original_env do
           Open3.capture2e(
             { "PATH" => "C:\\Windows\\system32;C:\\Windows", "RUBY_BOX" => nil },
-            "cmd", "/c", launcher
+            "cmd", "/c", File.basename(launcher),
+            chdir: out_dir
           )
         end
       else
         Open3.capture2e("env", "-i", "PATH=/usr/bin:/bin", "HOME=#{@tmp}", launcher)
       end
     assert run_status.success?, "packaged Ruby::Box app failed:\n#{run_out}"
-    assert_includes run_out, "BOX_OK:true:a:b:FROM_BOX"
+    assert_includes run_out, "BOX_OK:true:Ym94:FROM_BOX"
   end
 end

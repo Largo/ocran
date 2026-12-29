@@ -165,7 +165,7 @@ module Ocran
     # pack them into every application with a Gemfile.
     def bundle_install_path(gemfile)
       env = { "BUNDLE_GEMFILE" => gemfile.to_s, "RUBYOPT" => nil, "BUNDLER_SETUP" => nil }
-      path = IO.popen(env, [RbConfig.ruby, "-e", BUNDLE_PATH_QUERY], err: File::NULL, &:read)
+      path = IO.popen(env, [RbConfig.ruby, "-e", BUNDLE_PATH_QUERY], err: File::NULL) { |io| io.read }
       return nil unless $?.success? && !path.empty? && File.directory?(path)
 
       path

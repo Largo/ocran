@@ -84,7 +84,7 @@ module Ocran
           when "GEM_HOME", "GEM_PATH"
             ocran_gem_paths = true
           when "RUBYLIB"
-            dirs = value.split(File::PATH_SEPARATOR).reject(&:empty?).map { |dir| File.expand_path(dir) }
+            dirs = value.split(File::PATH_SEPARATOR).reject { |dir| dir.empty? }.map { |dir| File.expand_path(dir) }
             dirs.reject! { |dir| $LOAD_PATH.any? { |entry| ocran_same.call(entry, dir) } }
             $LOAD_PATH.insert(ocran_index, *dirs.uniq)
           end

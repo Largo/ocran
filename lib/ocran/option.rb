@@ -390,7 +390,7 @@ EOF
         when "--static-runtime"
           @options[:static_runtime] = Pathname.new(required_argument(argv, arg)).expand_path
         when "--runtime-dll"
-          @options[:runtime_dlls] |= required_argument(argv, arg).split(",").map(&:strip).reject(&:empty?)
+          @options[:runtime_dlls] |= required_argument(argv, arg).split(",").map { |s| s.strip }.reject { |s| s.empty? }
         when "--cosmo-ruby"
           load_cosmo_toolchain
           @options[:cosmo_ruby] = CosmoToolchain.resolve_ruby(argv.shift)
@@ -457,7 +457,7 @@ EOF
           if File.directory?(f)
             raise "#{f} is empty!" if Dir.empty?(f)
             # If a directory is passed, we want all files under that directory
-            @options[:source_files] += Pathname.new(f).find.reject(&:directory?).map(&:expand_path)
+            @options[:source_files] += Pathname.new(f).find.reject { |p| p.directory? }.map { |p| p.expand_path }
           else
             @options[:source_files] << Pathname.new(f).expand_path
           end

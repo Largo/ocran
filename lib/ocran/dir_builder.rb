@@ -65,7 +65,7 @@ module Ocran
 
     def exec(image, script, *argv)
       raise "Script is already set" if @exec_args
-      @exec_args = [image.to_s, script.to_s, argv.map(&:to_s)]
+      @exec_args = [image.to_s, script.to_s, argv.map { |arg| arg.to_s }]
     end
 
     # PowerShell command for create_zip on Windows. The paths come in through
@@ -160,7 +160,7 @@ module Ocran
 
       lines = [
         "#!/bin/sh",
-        'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"',
+        'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"',
       ]
 
       @env.each do |name, value|

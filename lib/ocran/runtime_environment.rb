@@ -42,7 +42,7 @@ module Ocran
 
     # The names of the gems in #loaded_specs.
     def activated_gems
-      @loaded_specs.map(&:name)
+      @loaded_specs.map { |spec| spec.name }
     end
 
     # Whether Bundler had already set this process up when the snapshot was

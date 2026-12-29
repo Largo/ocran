@@ -332,9 +332,9 @@ module Ocran
     private :write_string
 
     def write_string_array(*str_array)
-      ary = str_array.map(&:to_s)
+      ary = str_array.map { |s| s.to_s }
 
-      if ary.any?(&:empty?)
+      if ary.any? { |s| s.empty? }
          raise ArgumentError, "Argument list must not contain empty strings"
       end
 

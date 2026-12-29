@@ -144,7 +144,7 @@ module Ocran
     # Homebrew or distro-packaged Ruby) may have a gemspec without a
     # materialized gem directory - their files live in Ruby's stdlib and
     # are packed via the load path instead.
-    def gem_root_files = gem_root.directory? ? gem_root.find.select(&:file?) : []
+    def gem_root_files = gem_root.directory? ? gem_root.find.select { |path| path.file? } : []
 
     def script_files
       gem_root_files.select { |path| path.extname =~ GEM_SCRIPT_RE }
@@ -167,7 +167,7 @@ module Ocran
           # Gem::Specification#files lists paths relative to the gem
           # directory, and may name files the installed gem does not have
           # (e.g. excluded from the package).
-          files.map { |file| gem_root / file }.select(&:file?)
+          files.map { |file| gem_root / file }.select { |path| path.file? }
         when :loaded
           # Some distros expose gem files under additional paths via symlinks
           # (e.g. Fedora symlinks /usr/share/ruby/psych.rb into the psych gem

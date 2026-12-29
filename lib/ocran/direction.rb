@@ -322,7 +322,7 @@ module Ocran
         specs += GemSpecQueryable.detect_gems_from(features, verbose: @option.verbose?)
       end
       # Prioritize the spec detected from Gemfile.
-      specs.uniq!(&:name)
+      specs.uniq! { |spec| spec.name }
       specs
     end
 
@@ -473,7 +473,10 @@ module Ocran
         # suffix match can also hit unrelated files such as bundler's
         # lib/bundler/source/rubygems.rb (loaded before rubygems.rb under bundle exec);
         # the existence check below skips candidates without the target file.
-        candidate_dirs ||= features.select { |f| f.to_posix.end_with?("/rubygems.rb") }.map(&:dirname) +
+        # Use explicit blocks rather than Symbol#to_proc in files using
+        # refinements: Ruby 4.0 hits [BUG] Local ep without cme/box (Bug #21977)
+        # on IFUNC frames under RUBY_BOX=1.
+        candidate_dirs ||= features.select { |f| f.to_posix.end_with?("/rubygems.rb") }.map { |f| f.dirname } +
                            [Pathname(RbConfig::CONFIG["rubylibdir"])]
         candidate_dirs.each do |base_dir|
           candidate = base_dir / rel
@@ -687,7 +690,7 @@ module Ocran
         # assembly manifest lists stay beside it, where the loader looks for
         # them; others go into bin (see .windows_dll_placement).
         features.select { |f| f.extname?(".so") && f.subpath?(exec_prefix) }
-                .map(&:dirname).uniq { |dir| dir.path_key }
+                .map { |f| f.dirname }.uniq { |dir| dir.path_key }
                 .each do |dir|
           dir.each_child do |path|
             next unless path.file? && path.extname?(".dll")
@@ -959,12 +962,12 @@ module Ocran
         if @option.cosmo_ruby
           native_files = actual_files.select { |f| NATIVE_BINARY_EXTENSIONS.any? { |ext| f.extname?(ext) } }
           if native_files.any?
-            warning "Gem #{spec.full_name} contains native binaries that cannot run under the packed cosmopolitan Ruby; excluding: #{native_files.map(&:basename).join(", ")}"
+            warning "Gem #{spec.full_name} contains native binaries that cannot run under the packed cosmopolitan Ruby; excluding: #{native_files.map { |f| f.basename }.join(", ")}"
             actual_files -= native_files
           end
         end
 
-        say "\t#{actual_files.size} files, #{actual_files.sum(0, &:size)} bytes"
+        say "\t#{actual_files.size} files, #{actual_files.sum(0) { |f| f.size }} bytes"
 
         # Decide where to put gem files, either the system gem folder, or
         # GEMDIR.
@@ -998,7 +1001,7 @@ module Ocran
           host_ext_dir = Pathname(spec.extension_dir)
           if host_ext_dir.directory? && !host_ext_dir.subpath?(base_dir)
             alias_map = {}
-            host_ext_dir.find.select(&:file?).each do |entry|
+            host_ext_dir.find.select { |path| path.file? }.each do |entry|
               real = begin
                 entry.realpath
               rescue SystemCallError
@@ -1091,7 +1094,7 @@ module Ocran
           next unless enc_dir.directory?
 
           enc_files = enc_dir.find.select { |path| path.file? && path.extname?(".so") }
-          say "Including #{enc_files.size} encoding support files (#{enc_files.sum(0, &:size)} bytes, use --no-enc to exclude)"
+          say "Including #{enc_files.size} encoding support files (#{enc_files.sum(0) { |f| f.size }} bytes, use --no-enc to exclude)"
           enc_files.each do |path|
             builder.duplicate_to_exec_prefix(path)
           end
@@ -1473,8 +1476,10 @@ module Ocran
       file.path
     end
 
+    # Avoid Method#to_proc here: invoking a Method#to_proc IFUNC directly
+    # triggers a Ruby 4.0 VM crash under RUBY_BOX=1 (Bug #21977).
     def to_proc
-      method(:construct).to_proc
+      proc { |builder| construct(builder) }
     end
 
     def build_inno_setup_installer
